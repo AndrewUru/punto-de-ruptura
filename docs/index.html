@@ -1,0 +1,903 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Punto de ruptura</title>
+<meta name="claude:search" content="Simulador 3D de destrucción en el navegador. Eliges una nave espacial, un cohete o un caza, hechos de miles de piezas unidas entre sí, y los rompes con misiles, cañón, láser, asteroides, reentrada o caída. Cámara lenta, rebobinado y estado de cada componente. Juego de físicas tipo sandbox con Three.js.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=B612:wght@400;700&display=swap">
+<style>
+/* VOICE juego, banco de ensayos destructivos
+   IDEA la cámara de alta velocidad de un campo de pruebas aeroespacial
+   PICTURE la aeronave en 3D a pantalla completa, rompiéndose pieza a pieza
+   COLOUR negro de cabina, blanco instrumento, naranja internacional
+   TYPE B612, la letra de las pantallas de cabina de Airbus
+   LAYOUT escena a sangre; aeronave arriba, mandos abajo, componentes a la izquierda en pantallas anchas */
+:root{color-scheme:dark;--ink:#f3f5f7;--dim:#b3bac3;--or:#ff5a1f;--glass:rgba(12,14,18,.74);--line:rgba(255,255,255,.16)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#07090d;color:var(--ink);font:15px/1.35 B612,Verdana,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;min-height:44px;cursor:pointer;border-radius:8px;padding:0 10px}
+button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.ui{position:fixed;inset:0;pointer-events:none;display:flex;flex-direction:column;justify-content:space-between;gap:8px;padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
+.ui>*>*{pointer-events:auto}
+.box{background:var(--glass);border:1px solid var(--line);border-radius:12px}
+.top{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:start}
+h1{font-size:17px;margin:0;line-height:1.1;padding:4px 2px;text-shadow:0 1px 6px #000}
+.veh{display:flex;padding:3px}
+.veh button{min-height:38px;padding:0 12px;color:var(--dim)}
+.veh [aria-pressed=true]{background:var(--ink);color:#101318;font-weight:700}
+.nums{display:flex;gap:16px;margin:2px;text-shadow:0 1px 5px #000;font-size:13px;color:#dfe4ea}
+.nums b{display:block;font-size:20px;line-height:1.15;color:#fff;font-variant-numeric:tabular-nums}
+.parts{position:fixed;left:max(14px,env(safe-area-inset-left));top:128px;width:212px;padding:10px 12px;display:none;font-size:13px;max-height:calc(100% - 350px);overflow:auto}
+.parts.on{display:block;z-index:2}
+.parts div{display:grid;grid-template-columns:1fr auto;gap:1px 8px;padding:3px 0}
+.parts i{grid-column:1/3;height:3px;background:rgba(255,255,255,.16);border-radius:2px;overflow:hidden}
+.parts i::after{content:"";display:block;height:100%;width:var(--p);background:var(--c,#fff)}
+.hint{align-self:center;margin-top:auto;pointer-events:none!important;padding:7px 14px;font-size:14px;text-align:center;transition:opacity .4s;text-wrap:balance}
+.dock{width:min(720px,100%);align-self:center;padding:8px;display:grid;gap:6px}
+.tools{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
+.tools button{display:grid;justify-items:center;align-content:center;gap:3px;min-height:58px;padding:4px 0;font-size:13px;letter-spacing:-.02em;color:var(--dim)}
+.tools svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.tools [aria-pressed=true]{background:var(--or);color:#140500;font-weight:700}
+.sl{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:0 6px}
+.sl label{display:grid;grid-template-columns:1fr auto;font-size:13px;color:var(--dim)}
+.sl output{color:#fff;font-variant-numeric:tabular-nums}
+input[type=range]{grid-column:1/3;-webkit-appearance:none;appearance:none;width:100%;height:32px;margin:0;background:none;touch-action:none}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:rgba(255,255,255,.3)}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:rgba(255,255,255,.3)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-9px;border-radius:50%;background:#fff;border:0}
+input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;background:#fff;border:0}
+.acts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.acts button{border:1px solid var(--line);font-size:14px;padding:0 4px}
+.acts button:active,.tools button:active{transform:translateY(1px)}
+@media(hover:hover){.acts button:hover,.tools button:not([aria-pressed=true]):hover,.veh button:not([aria-pressed=true]):hover{background:rgba(255,255,255,.12);color:#fff}}
+dialog{border:1px solid var(--line);border-radius:14px;background:#14171d;color:var(--ink);width:min(430px,calc(100% - 24px));padding:18px;max-height:88%}
+dialog::backdrop{background:rgba(0,0,0,.55)}
+dialog h2{font-size:20px;margin:0 0 10px}
+.opt{display:grid;gap:6px;margin:14px 0}
+.opt>span{font-size:14px;color:var(--dim)}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;padding:3px}
+.seg button{flex:1;padding:0 4px;font-size:14px}
+.seg [aria-pressed=true]{background:var(--ink);color:#101318;font-weight:700}
+.close{width:100%;background:var(--or);color:#140500;font-weight:700}
+#load{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#07090d;gap:6px;padding:24px;z-index:5}
+#load b{font-size:30px;line-height:1.05}
+@media(max-width:560px){.top{grid-template-columns:1fr}.veh{order:-1}.veh button{flex:1}h1{display:none}.nums b{font-size:18px}}
+@media(min-width:900px){.ui{padding:18px}h1{font-size:26px}.parts{display:block;top:128px;left:18px;max-height:calc(100% - 146px)}.parts.off{display:none}.nums b{font-size:26px}.nums{font-size:14px;gap:24px}}
+@media(max-height:560px){.sl label{grid-template-columns:auto auto 1fr;align-items:center;gap:8px}input[type=range]{grid-column:auto}.tools button{min-height:46px}.tools svg{width:18px;height:18px}.parts{max-height:calc(100% - 250px)}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.nums b,.nums span{white-space:nowrap}
+.id{justify-self:start;padding:6px 12px}
+@media(max-width:560px){.tools button{font-size:12px}.acts button{font-size:13px}.id{padding:5px 10px}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<canvas id="gl" aria-label="Escena 3D: toca la aeronave para atacarla, arrastra para girar la cámara"></canvas>
+<div class="ui">
+  <div class="top">
+    <div class="box id"><h1>Punto de ruptura</h1><div class="nums"><span><b id="nP">–</b>piezas</span><span><b id="nF">0</b>trozos sueltos</span><span><b id="nI">100 %</b>integridad</span></div></div>
+    <div class="box veh" id="veh"></div>
+  </div>
+  <div class="box hint" id="hint">Toca la nave para disparar. Arrastra para girar.</div>
+  <div class="box dock">
+    <div class="tools" id="tools"></div>
+    <div class="sl">
+      <label>Potencia <output id="oE"></output><input id="rE" type="range" min="20" max="200" value="90" step="5"></label>
+      <label>Tiempo <output id="oT"></output><input id="rT" type="range" min="0" max="5" value="4" step="1"></label>
+    </div>
+    <div class="acts"><button id="bP">Pausa</button><button id="bR">Rebobinar</button><button id="bN">Reiniciar</button><button id="bA">Ajustes</button></div>
+  </div>
+</div>
+<aside class="box parts" id="parts" aria-label="Estado de los componentes"></aside>
+<dialog id="dlg"><h2>Ajustes</h2><div id="opts"></div><button class="close" id="bC">Listo</button></dialog>
+<div id="load"><b>Punto de ruptura</b><span id="loadT">Cargando el motor 3D…</span></div>
+<script>
+window.addEventListener('error', e => { const t = document.getElementById('loadT'); if (t) t.textContent = 'No se ha podido iniciar el motor 3D. Recarga la página o prueba con otro navegador.'; }, true);
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+const { buildVehicle, VEH } = (() => {
+// ---------- Constructor de piezas: todo vehículo es una lista de fragmentos unidos por enlaces ----------
+const TAU = Math.PI * 2;
+let seed = 7;
+const setSeed = s => { seed = s; };
+const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const len = a => Math.hypot(a[0], a[1], a[2]);
+const norm = a => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const lerp3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const hex = h => [h >> 16 & 255, h >> 8 & 255, h & 255].map(v => Math.pow(v / 255, 2.2));
+
+// Recorta un polígono {x,y,e} por el semiplano a·x+b·y<=c. e = vecino al otro lado de la arista que empieza ahí
+function clip(poly, a, b, c, tag) {
+  const out = [];
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i], q = poly[(i + 1) % poly.length];
+    const dp = a * p.x + b * p.y - c, dq = a * q.x + b * q.y - c;
+    if (dp <= 0) out.push(p);
+    if ((dp <= 0) !== (dq <= 0)) {
+      const t = dp / (dp - dq);
+      out.push({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t, e: dp <= 0 ? tag : p.e });
+    }
+  }
+  return out;
+}
+
+class Builder {
+  constructor(den) {
+    this.den = den; this.P = []; this.N = []; this.C = []; this.A = []; this.UV = []; this.I = [];
+    this.sh = []; this.bonds = []; this.parts = [];
+  }
+  part(name, o = {}) { this.parts.push({ name, vol: 0, ...o }); return this.parts.length - 1; }
+  v(p, n, c, id, mat, face, u = 0, v = 0) {
+    this.P.push(p[0], p[1], p[2]); this.N.push(n[0], n[1], n[2]); this.C.push(c[0], c[1], c[2]);
+    this.A.push(id, mat, face); this.UV.push(u, v); return this.P.length / 3 - 1;
+  }
+  tri(a, b, c, n) {
+    const P = this.P, g = i => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]], A = g(a);
+    const k = cross(sub(g(b), A), sub(g(c), A));
+    dot(k, n) >= 0 ? this.I.push(a, b, c) : this.I.push(a, c, b);
+    return len(k) / 2;
+  }
+  shard(o) { this.sh.push(o); }
+
+  // Superficie curva S(u,v) rota en celdas de Voronoi con grosor
+  patch(part, S, Lu, Lv, o) {
+    const { per = false, size = .42, th = .03, col = 0xffffff, inner = 0x8a9150, mat = 1, sign = 1, segU = 0, segV = 0, str = 1, dens = 1, ext = 1 } = o;
+    const cell = size / Math.sqrt(this.den);
+    const nu = Math.max(per ? 5 : 1, Math.round(Lu / cell)), nv = Math.max(1, Math.round(Lv / cell));
+    const cu = Lu / nu, cv = Lv / nv, pts = [], base = this.sh.length;
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++)
+      pts.push([(i + .5 + (rnd() - .5) * .85) * cu, (j + .5 + (rnd() - .5) * .85) * cv]);
+    const co = hex(col), ci = hex(inner), ce = [.42, .43, .45];
+    const at = (x, y) => S(x / Lu, Math.min(1, Math.max(0, y / Lv)));
+    const nrm = (x, y) => {
+      const u = x / Lu, v = Math.min(.996, Math.max(.004, y / Lv)), e = .003;
+      return mul(norm(cross(sub(S(u + e, v), S(u - e, v)), sub(S(u, v + e), S(u, v - e)))), sign);
+    };
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+      const me = j * nu + i, id = base + me, [px, py] = pts[me];
+      let poly = [{ x: px - cu * 3, y: 0, e: -1 }, { x: px + cu * 3, y: 0, e: -1 }, { x: px + cu * 3, y: Lv, e: -1 }, { x: px - cu * 3, y: Lv, e: -1 }];
+      if (!per) { poly = clip(poly, -1, 0, 0, -1); poly = clip(poly, 1, 0, Lu, -1); }
+      for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) {
+        if (!di && !dj) continue;
+        const jj = j + dj; let ii = i + di, off = 0;
+        if (jj < 0 || jj >= nv) continue;
+        if (ii < 0 || ii >= nu) { if (!per) continue; off = ii < 0 ? -Lu : Lu; ii = (ii + nu) % nu; }
+        const k = jj * nu + ii; if (k === me) continue;
+        const qx = pts[k][0] + off, qy = pts[k][1], a = qx - px, b = qy - py;
+        poly = clip(poly, a, b, (qx * qx + qy * qy - px * px - py * py) / 2, k);
+        if (poly.length < 3) break;
+      }
+      if (poly.length < 3) poly = [{ x: px, y: py, e: -1 }, { x: px + 1e-3, y: py, e: -1 }, { x: px, y: py + 1e-3, e: -1 }];
+      const ring = []; let mx = 0, my = 0;
+      poly.forEach((p, q) => {
+        const n = poly[(q + 1) % poly.length];
+        if (p.e > me) this.bonds.push([id, base + p.e, str * (.7 + .6 * rnd())]);
+        const s = Math.max(1, Math.ceil(Math.abs(n.x - p.x) / Lu * segU - .01), Math.ceil(Math.abs(n.y - p.y) / Lv * segV - .01));
+        for (let t = 0; t < s; t++) ring.push([p.x + (n.x - p.x) * t / s, p.y + (n.y - p.y) * t / s]);
+      });
+      ring.forEach(r => { mx += r[0]; my += r[1]; }); mx /= ring.length; my /= ring.length;
+      const c0 = at(mx, my), n0 = nrm(mx, my), K = ring.length;
+      const out = ring.map(r => at(r[0], r[1])), ns = ring.map(r => nrm(r[0], r[1]));
+      const inn = out.map((p, q) => sub(p, mul(ns[q], th)));
+      const o0 = this.v(c0, n0, co, id, mat, 0, mx, my), oi = out.map((p, q) => this.v(p, ns[q], co, id, mat, 0, ring[q][0], ring[q][1]));
+      const m0 = this.v(sub(c0, mul(n0, th)), mul(n0, -1), ci, id, mat, 1, mx, my), mi = inn.map((p, q) => this.v(p, mul(ns[q], -1), ci, id, mat, 1, ring[q][0], ring[q][1]));
+      let area = 0;
+      for (let q = 0; q < K; q++) {
+        const r = (q + 1) % K;
+        area += this.tri(o0, oi[q], oi[r], n0); this.tri(m0, mi[q], mi[r], mul(n0, -1));
+        const mid = lerp3(out[q], out[r], .5); let en = norm(cross(sub(out[r], out[q]), ns[q])); if (dot(en, sub(mid, c0)) < 0) en = mul(en, -1);
+        const a = this.v(out[q], en, ce, id, mat, 2), b = this.v(out[r], en, ce, id, mat, 2), c = this.v(inn[r], en, ce, id, mat, 2), d = this.v(inn[q], en, ce, id, mat, 2);
+        this.tri(a, b, c, en); this.tri(a, c, d, en);
+      }
+      const c = sub(c0, mul(n0, th / 2));
+      this.shard({ part, c, n: n0, r: Math.max(.03, ...out.map(p => len(sub(p, c)))), m: Math.max(.0004, area * th * 10 * dens), ext, str, flat: 1, s: [c, ...out] });
+    }
+  }
+  // Sólido convexo entre dos secciones
+  prism(part, a, b, o = {}) {
+    const { col = 0x9aa0a8, mat = 0, str = 1, dens = 1, ext = 0 } = o, id = this.sh.length, c = hex(col), k = a.length;
+    const all = a.concat(b), ctr = mul(all.reduce(add), 1 / all.length);
+    const face = pts => {
+      const m = mul(pts.reduce(add), 1 / pts.length); let n = [0, 0, 0];
+      for (let i = 1; i < pts.length - 1; i++) n = add(n, cross(sub(pts[i], pts[0]), sub(pts[i + 1], pts[0])));
+      n = norm(n); if (dot(n, sub(m, ctr)) < 0) n = mul(n, -1);
+      const v = pts.map(p => this.v(p, n, c, id, mat, 0)); for (let i = 1; i < v.length - 1; i++) this.tri(v[0], v[i], v[i + 1], n);
+    };
+    face(a); face(b); for (let i = 0; i < k; i++) face([a[i], a[(i + 1) % k], b[(i + 1) % k], b[i]]);
+    const ca = mul(a.reduce(add), 1 / k), cb = mul(b.reduce(add), 1 / k), ra = len(sub(a[0], ca)), L = len(sub(ca, cb));
+    this.shard({ part, c: ctr, n: norm(sub(cb, ca)), r: Math.max(...all.map(p => len(sub(p, ctr)))), m: Math.max(.0006, ra * ra * 2 * L * 4 * dens), ext, str, flat: 0, s: [ctr, ...all] });
+    return id;
+  }
+  chain(ids, str) { for (let i = 1; i < ids.length; i++) this.bonds.push([ids[i - 1], ids[i], str]); }
+  rod(part, a, b, r, o = {}) {
+    const d = norm(sub(b, a)), x = norm(cross(d, Math.abs(d[1]) > .9 ? [1, 0, 0] : [0, 1, 0])), y = cross(d, x), k = o.k || 6, L = len(sub(b, a));
+    const n = Math.max(1, Math.round(L / ((o.seg || .55) / Math.sqrt(this.den)))), ids = [];
+    const sec = t => { const c = lerp3(a, b, t), rr = r + ((o.r2 ?? r) - r) * t; return [...Array(k)].map((_, i) => add(c, add(mul(x, Math.cos((i + .5) / k * TAU) * rr), mul(y, Math.sin((i + .5) / k * TAU) * rr)))); };
+    const cut = [0]; for (let i = 1; i < n; i++) cut.push((i + (rnd() - .5) * .5) / n); cut.push(1);
+    for (let i = 0; i < n; i++) ids.push(this.prism(part, sec(cut[i]), sec(cut[i + 1]), o));
+    this.chain(ids, o.str || 1); return ids;
+  }
+  // Cuaderna: anillo elíptico en el plano XY
+  frame(part, z, rx, ry, w, h, n, o = {}, cy = 0, cx = 0) {
+    n = Math.max(6, Math.round(n * Math.sqrt(this.den))); const ids = [];
+    const sec = a => { const c = Math.cos(a), s = Math.sin(a); return [[cx + c * rx, cy + s * ry, z - w / 2], [cx + c * rx, cy + s * ry, z + w / 2], [cx + c * (rx - h), cy + s * (ry - h), z + w / 2], [cx + c * (rx - h), cy + s * (ry - h), z - w / 2]]; };
+    for (let i = 0; i < n; i++) ids.push(this.prism(part, sec(i / n * TAU), sec((i + 1) / n * TAU), { col: 0x8f9a4c, ...o }));
+    this.chain([...ids, ids[0]], o.str || 1.2);
+  }
+  box(part, c, s, o = {}, div = [1, 1, 1]) {
+    const R = o.rot || (p => p), f = Math.sqrt(this.den), n = div.map(d => d > 1 ? Math.max(1, Math.round(d * f)) : 1), id = [];
+    for (let i = 0; i < n[0]; i++) for (let j = 0; j < n[1]; j++) for (let k = 0; k < n[2]; k++) {
+      const e = [s[0] / n[0], s[1] / n[1], s[2] / n[2]], o0 = [-s[0] / 2 + i * e[0], -s[1] / 2 + j * e[1], -s[2] / 2 + k * e[2]];
+      const q = (x, y, z) => add(c, R([o0[0] + x * e[0], o0[1] + y * e[1], o0[2] + z * e[2]]));
+      id.push(this.prism(part, [q(0, 0, 0), q(1, 0, 0), q(1, 1, 0), q(0, 1, 0)], [q(0, 0, 1), q(1, 0, 1), q(1, 1, 1), q(0, 1, 1)], o));
+      const me = id.length - 1;
+      if (k) this.bonds.push([id[me], id[me - 1], 1]); if (j) this.bonds.push([id[me], id[me - n[2]], 1]); if (i) this.bonds.push([id[me], id[me - n[2] * n[1]], 1]);
+    }
+  }
+  // Fuselaje: perfil [[z, rx, ry, cy], ...]; A aplica posición/orientación
+  loft(part, pr, o = {}) {
+    pr = pr.map(p => [p[0], p[1], p[2] ?? p[1], p[3] || 0]);
+    const n = pr.length - 1, A = o.at || (p => p), L = [0]; let R = 0;
+    for (let i = 1; i <= n; i++) L.push(L[i - 1] + Math.hypot(pr[i][0] - pr[i - 1][0], Math.max(pr[i][1] - pr[i - 1][1], pr[i][2] - pr[i - 1][2], pr[i - 1][1] - pr[i][1])));
+    pr.forEach(p => R = Math.max(R, (p[1] + p[2]) / 2));
+    const get = v => {
+      const d = v * L[n]; let i = 0; while (i < n - 1 && d > L[i + 1]) i++;
+      const t = (d - L[i]) / (L[i + 1] - L[i] || 1), p = pr[i], q = pr[i + 1];
+      if (o.hard) return p.map((x, k) => x + (q[k] - x) * t);
+      const a = pr[Math.max(0, i - 1)], b = pr[Math.min(n, i + 2)], t2 = t * t, t3 = t2 * t;
+      return p.map((x, k) => { const m1 = i ? (q[k] - a[k]) / 2 : q[k] - x, m2 = i < n - 1 ? (b[k] - x) / 2 : q[k] - x; return (2 * t3 - 3 * t2 + 1) * x + (t3 - 2 * t2 + t) * m1 + (3 * t2 - 2 * t3) * q[k] + (t3 - t2) * m2; });
+    };
+    const a0 = o.a0 || 0, a1 = o.a1 || TAU;
+    const S = (u, v) => { const g = get(v), a = a0 + (a1 - a0) * u; return A([Math.cos(a) * Math.max(.001, g[1]), Math.sin(a) * Math.max(.001, g[2]) + g[3], g[0]]); };
+    const g = get(.5), e = .003, u0 = .13, p = S(u0, .5), k = cross(sub(S(u0 + e, .5), S(u0 - e, .5)), sub(S(u0, .5 + e), S(u0, .5 - e)));
+    const sign = dot(k, sub(p, A([0, g[3], g[0]]))) > 0 ? 1 : -1;
+    this.patch(part, S, (a1 - a0) * R, L[n], { per: !o.a1, sign, segU: 30 * (a1 - a0) / TAU, segV: o.hard ? n : n * 2.5, ...o });
+  }
+  ball(part, c, r, o = {}) { const n = 8; this.loft(part, [...Array(n + 1)].map((_, i) => { const a = i / n * Math.PI; return [-Math.cos(a) * r, Math.sin(a) * r]; }), { at: p => add(p, c), ...o }); }
+  // Depósito con cúpulas
+  tank(part, z0, z1, r, o = {}) {
+    const d = r * .6, pr = []; for (let i = 0; i <= 4; i++) { const a = i / 4 * Math.PI / 2; pr.push([z0 + d - Math.cos(a) * d, Math.sin(a) * r]); }
+    for (let i = 0; i <= 4; i++) { const a = i / 4 * Math.PI / 2; pr.push([z1 - d + Math.sin(a) * d, Math.cos(a) * r]); }
+    this.loft(part, pr, { hard: 1, ext: 0, ...o });
+  }
+  // Ala: piel superior e inferior, largueros y costillas. le/ch: borde de ataque y cuerda en raíz y punta; up = normal
+  wing(part, le0, ch0, le1, ch1, t, up, o = {}) {
+    const span = len(sub(le1, le0)), ch = (ch0 + ch1) / 2, foil = u => Math.sqrt(Math.max(0, Math.sin(Math.PI * Math.pow(Math.min(1, Math.max(0, u)), .62))));
+    const at = (u, v, s) => { const p = lerp3(le0, le1, v); p[2] -= u * (ch0 + (ch1 - ch0) * v); return add(p, mul(up, s * foil(u) * t * (1 - .65 * v) / 2 + s * .004)); };
+    for (const s of [1, -1]) {
+      const S = (u, v) => at(u, v, s), k = cross(sub(S(.51, .5), S(.5, .5)), sub(S(.5, .51), S(.5, .5)));
+      this.patch(part, S, ch, span, { segU: 10, th: .02, sign: dot(k, up) * s > 0 ? 1 : -1, ...o });
+    }
+    const n = Math.max(2, Math.round(span / .45));
+    if (t > .08) for (const u of [.25, .6]) for (let i = 0; i < n; i++) {
+      const q = v => [at(u - .012, v, .8), at(u + .012, v, .8), at(u + .012, v, -.8), at(u - .012, v, -.8)];
+      this.prism(part, q(i / n), q((i + 1) / n), { col: 0x8f9a4c, str: 1.6 });
+    }
+    if (t > .08) for (let i = 1; i < n; i++) for (const [a, b] of [[.08, .24], [.27, .59], [.62, .9]]) {
+      const v = i / n, q = u => [at(u, v - .008, .8), at(u, v + .008, .8), at(u, v + .008, -.8), at(u, v - .008, -.8)];
+      this.prism(part, q(a), q(b), { col: 0x9aa65a });
+    }
+  }
+  fan(part, z, r0, r1, n, tw, o = {}, cx = 0, cy = 0) {
+    this.rod(part, [cx, cy, z - .05], [cx, cy, z + .05], r0, { k: 10, seg: 9, col: 0x6d7178 });
+    for (let i = 0; i < n; i++) {
+      const a = i / n * TAU, sec = (r, w, t) => { const c = Math.cos(a), s = Math.sin(a), q = (x, dz) => [cx + c * r - s * x, cy + s * r + c * x, z + dz]; const X = Math.cos(t) * w, Z = Math.sin(t) * w; return [q(-X, -Z), q(X, Z), q(X + .006, Z - .012), q(-X + .006, -Z - .012)]; };
+      this.prism(part, sec(r0 * .95, .022, tw), sec(r1, .04, tw * .5), { col: 0xb9bec6, ...o });
+    }
+  }
+  finish() {
+    const S = this.sh, n = S.length, G = .7, grid = new Map(), key = (x, y, z) => (x + 99) * 40000 + (y + 99) * 200 + z + 99, cnt = new Uint8Array(n);
+    S.forEach((s, i) => { const k = key(...s.c.map(v => Math.floor(v / G))); grid.has(k) ? grid.get(k).push(i) : grid.set(k, [i]); });
+    const touch = (a, b) => { for (const p of a.s) { const d = sub(p, b.c), L = len(d); if (b.flat ? (L < b.r * .95 + .03 && Math.abs(dot(d, b.n)) < .11) : L < b.r * .8 + .06) return true; } return false; };
+    for (let i = 0; i < n; i++) {
+      const s = S[i], g = s.c.map(v => Math.floor(v / G));
+      for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) for (const j of grid.get(key(g[0] + x, g[1] + y, g[2] + z)) || []) {
+        if (j <= i || cnt[i] > 5 || cnt[j] > 5) continue;
+        const t = S[j]; if (s.part === t.part && s.flat && t.flat) continue;
+        if (len(sub(s.c, t.c)) > s.r + t.r + .08) continue;
+        if (touch(s, t) || touch(t, s)) { this.bonds.push([i, j, Math.min(s.str, t.str) * .7]); cnt[i]++; cnt[j]++; }
+      }
+    }
+    // Nada flota: cualquier grupo suelto se ancla a la pieza más cercana
+    let loose = 0;
+    for (;;) {
+      const lab = new Int32Array(n).fill(-1), adj = [...Array(n)].map(() => []); this.bonds.forEach(b => { adj[b[0]].push(b[1]); adj[b[1]].push(b[0]); });
+      const comps = []; for (let i = 0; i < n; i++) if (lab[i] < 0) { const q = [i]; lab[i] = comps.length; for (let h = 0; h < q.length; h++) for (const j of adj[q[h]]) if (lab[j] < 0) { lab[j] = comps.length; q.push(j); } comps.push(q); }
+      if (comps.length === 1) break; loose += comps.length - 1;
+      comps.sort((a, b) => b.length - a.length);
+      for (const c of comps.slice(1)) { let best = 1e9, A = 0, B = 0; const L = lab[c[0]]; for (const i of c.slice(0, 40)) for (let j = 0; j < n; j++) if (lab[j] !== L) { const d = len(sub(S[i].c, S[j].c)) - S[j].r; if (d < best) { best = d; A = i; B = j; } } this.bonds.push([A, B, 1]); }
+    }
+    this.loose = loose; return this;
+  }
+}
+
+
+const W = 0xe9ebee, K = 0x16181c, OR = 0xff4a14, GR = 0x8d949d, DG = 0x3b4047, GOLD = 0xc98a2b, STEEL = 0xb4bac2;
+const bell = (z, rt, re, L) => [[z, rt * 1.5], [z - L * .14, rt], [z - L * .4, rt + (re - rt) * .5], [z - L * .7, rt + (re - rt) * .82], [z - L, re]];
+
+function rocket(d) {
+  const b = new Builder(d);
+  let p = b.part('Cofia');
+  for (const s of [0, 1]) b.loft(p, [[4.3, .86], [5.1, .86], [5.75, .7], [6.3, .42], [6.62, .16], [6.72, .02]], { col: W, a0: s * Math.PI, a1: (s + 1) * Math.PI, th: .035, size: .4 });
+  b.frame(p, 4.35, .82, .82, .08, .06, 16);
+  p = b.part('Satélite');
+  b.box(p, [0, 0, 5.05], [.6, .6, .8], { col: GOLD, mat: 6 }, [2, 2, 2]);
+  for (const s of [-1, 1]) for (let i = 0; i < 3; i++) b.box(p, [s * (.36 + i * .05), 0, 5.05], [.025, .62, .85], { col: 0x1a2c66, mat: 4 }, [1, 3, 3]);
+  b.loft(p, [[5.5, .04], [5.58, .18], [5.68, .28]], { col: W, th: .015, size: .22, ext: 0, inner: W });
+  b.rod(p, [0, 0, 4.3], [0, 0, 4.7], .2, { col: STEEL, k: 8 });
+  p = b.part('Segunda etapa');
+  b.loft(p, [[2.1, .75], [4, .75], [4.3, .86]], { hard: 1, col: W, mat: 2 });
+  for (let z = 2.3; z < 4.2; z += .42) b.frame(p, z, .715, .715, .05, .05, 16);
+  p = b.part('Depósito superior', { vol: .9 });
+  b.tank(p, 2.25, 4.1, .62, { col: 0xc9742e, inner: STEEL, mat: 0, size: .4 });
+  p = b.part('Motor de vacío');
+  b.loft(p, bell(2.15, .1, .42, .95), { col: DG, inner: 0x6b4a3a, mat: 0, size: .26, th: .02, ext: 0 });
+  b.box(p, [.2, 0, 2.15], [.2, .2, .22], { col: GR }, [2, 2, 1]); for (let i = 0; i < 4; i++) b.rod(p, [Math.cos(i * 1.57) * .1, Math.sin(i * 1.57) * .1, 2.1], [Math.cos(i * 1.57) * .5, Math.sin(i * 1.57) * .5, 2.3], .025, { col: STEEL });
+  p = b.part('Interetapa');
+  b.loft(p, [[.95, .75], [2.1, .75]], { hard: 1, col: K, inner: DG, str: .7 }); b.frame(p, 1, .72, .72, .08, .06, 16); b.frame(p, 2.05, .72, .72, .08, .06, 16);
+  for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + Math.PI / 4, c = Math.cos(a), s = Math.sin(a), R = q => [c * q[0] - s * q[1], s * q[0] + c * q[1], q[2]]; for (let j = 0; j < 5; j++) b.box(p, add(R([1.0, -.2 + j * .1, 0]), [0, 0, 1.55]), [.46, .014, .1], { col: GR, rot: R, ext: 1 }, [3, 1, 1]); for (let j = 0; j < 5; j++) b.box(p, add(R([.8 + j * .1, 0, 0]), [0, 0, 1.55]), [.014, .42, .1], { col: GR, rot: R, ext: 1 }, [1, 3, 1]); }
+  p = b.part('Primera etapa');
+  b.loft(p, [[-.2, .75], [.95, .75]], { hard: 1, col: W, mat: 2 }); b.loft(p, [[-.55, .75], [-.2, .75]], { hard: 1, col: OR }); b.loft(p, [[-4.4, .75], [-.55, .75]], { hard: 1, col: W });
+  for (let z = -4.2; z < .9; z += .46) b.frame(p, z, .715, .715, .045, .05, 16);
+  for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; b.rod(p, [Math.cos(a) * .69, Math.sin(a) * .69, -4.4], [Math.cos(a) * .69, Math.sin(a) * .69, .9], .02, { col: 0x8f9a4c, k: 4 }); }
+  p = b.part('Depósito de oxígeno', { vol: 1.1 }); b.tank(p, -1.15, .85, .61, { col: STEEL, inner: 0xd5dde4, mat: 0, size: .4 });
+  p = b.part('Depósito de queroseno', { vol: 1.5 }); b.tank(p, -4.25, -1.3, .61, { col: 0xa89c82, inner: STEEL, mat: 0, size: .42 });
+  p = b.part('Tuberías y helio');
+  for (const s of [-1, 1]) { b.rod(p, [s * .12, 0, -4.7], [s * .12, 0, -1], .05, { col: STEEL }); b.rod(p, [0, s * .78, -4.5], [0, s * .78, 2], .035, { col: GR, ext: 1 }); }
+  for (let i = 0; i < 4; i++) { const a = i * 1.57 + .78; b.ball(p, [Math.cos(a) * .45, Math.sin(a) * .45, -4.45], .16, { col: K, size: .16, th: .02, ext: 0, mat: 0 }); }
+  p = b.part('Motores');
+  b.loft(p, [[-5, .84], [-4.4, .75]], { hard: 1, col: K, inner: DG });
+  b.box(p, [0, 0, -4.75], [1.1, 1.1, .05], { col: GR, str: 1.5 }, [5, 5, 1]);
+  for (let i = 0; i < 9; i++) { const a = i / 8 * TAU, x = i < 8 ? Math.cos(a) * .55 : 0, y = i < 8 ? Math.sin(a) * .55 : 0; b.loft(p, bell(-4.8, .06, .185, .75), { at: q => add(q, [x, y, 0]), col: 0x5d5f66, inner: 0x7a4c34, mat: 0, size: .2, th: .015, inner: 0x7a4c34 }); b.box(p, [x * .86, y * .86, -4.83], [.13, .13, .16], { col: GOLD }); b.rod(p, [x, y, -4.75], [x * .5, y * .5, -4.5], .025, { col: STEEL }); }
+  for (const s of [-1, 1]) {
+    p = b.part(s < 0 ? 'Acelerador izq.' : 'Acelerador der.', { vol: 1.2 });
+    const X = s * 1.22, at = q => add(q, [X, 0, 0]);
+    b.loft(p, [[-.9, .4], [-.45, .34], [0, .2], [.3, .03]], { at, col: OR }); b.loft(p, [[-4.8, .4], [-.9, .4]], { at, hard: 1, col: W });
+    b.loft(p, [[-4.6, .27], [-1, .27]], { at, hard: 1, col: 0x6b625a, inner: 0x9a5a3a, mat: 0, ext: 0, th: .08, size: .42 });
+    for (let z = -4.5; z < -.9; z += .6) b.frame(p, z, .37, .37, .05, .1, 10, {}, 0, X);
+    b.loft(p, bell(-4.75, .13, .34, .65), { at, col: DG, inner: 0x7a4c34, mat: 0, size: .24, th: .02 });
+    for (const z of [-4.2, -1.3]) for (const y of [-.1, .1]) b.rod(p, [s * .74, y, z], [s * .84, y, z], .03, { col: STEEL, str: .6, ext: 1 });
+  }
+  return b;
+}
+
+function jet(d) {
+  const b = new Builder(d), C = 0x8c98a6, C2 = 0x6f7b89, pr = [[-4.6, .62, .5], [-3, .86, .56], [-1, .9, .6], [.8, .74, .58], [2.2, .5, .5], [3.6, .4, .4, -.03]];
+  const part = (n, o) => b.part(n, o);
+  const cut = (z0, z1) => { const f = z => { let i = 0; while (i < pr.length - 2 && z > pr[i + 1][0]) i++; const t = (z - pr[i][0]) / (pr[i + 1][0] - pr[i][0]); return [z, ...[1, 2, 3].map(k => (pr[i][k] || 0) + ((pr[i + 1][k] || 0) - (pr[i][k] || 0)) * t)]; }; return [f(z0), ...pr.filter(p => p[0] > z0 + .01 && p[0] < z1 - .01), f(z1)]; };
+  let p = part('Morro y radar');
+  b.loft(p, [[3.6, .4, .4, -.03], [4.5, .3, .3, -.07], [5.3, .16, .16, -.11], [5.8, .02, .02, -.13]], { col: 0x4a525c }); b.rod(p, [0, -.13, 5.75], [0, -.13, 6.5], .022, { col: STEEL, r2: .008, ext: 1 });
+  b.loft(p, [[3.75, .05], [3.82, .2], [3.95, .3]], { col: W, inner: GOLD, th: .02, size: .2, ext: 0 }); b.box(p, [0, 0, 3.5], [.4, .4, .3], { col: DG }, [2, 2, 2]);
+  p = part('Cabina');
+  b.loft(p, [[1.2, .05, .05, .42], [1.6, .3, .36, .42], [2.3, .34, .46, .38], [3, .26, .34, .34], [3.5, .05, .05, .33]], { a0: .02, a1: Math.PI - .02, col: 0x2a1c10, inner: 0x2a1c10, mat: 5, size: .3, th: .02, str: .5 });
+  b.box(p, [0, .18, 2], [.3, .06, .3], { col: DG }, [2, 1, 2]); b.box(p, [0, .4, 1.82], [.3, .5, .08], { col: K }, [2, 3, 1]); b.box(p, [0, .3, 2.75], [.42, .22, .12], { col: K }, [3, 2, 1]); b.rod(p, [0, .05, 2.35], [0, .3, 2.4], .02, { col: K });
+  p = part('Fuselaje delantero'); b.loft(p, cut(1, 3.6), { col: C }); for (let z = 1.1; z < 3.6; z += .4) { const q = cut(z - .01, z)[0]; b.frame(p, z, q[1] - .035, q[2] - .035, .04, .05, 14, {}, q[3]); }
+  b.box(p, [0, -.1, 2.3], [.7, .03, 2.2], { col: 0x8f9a4c }, [3, 1, 6]);
+  for (let i = 0; i < 6; i++) b.box(p, [(i % 2 - .5) * .36, -.25, 1.4 + (i >> 1) * .36], [.28, .2, .26], { col: [K, GR, 0x2d4a38][i % 3] });
+  p = part('Fuselaje central'); b.loft(p, cut(-2, 1), { col: C }); for (let z = -1.9; z < 1; z += .4) { const q = cut(z - .01, z)[0]; b.frame(p, z, q[1] - .035, q[2] - .035, .05, .06, 16, {}, q[3]); }
+  p = part('Depósito central', { vol: 1.4 }); b.tank(p, -1.1, .9, .4, { col: 0x9a8f74, inner: STEEL, mat: 0, size: .34 });
+  p = part('Fuselaje trasero'); b.loft(p, cut(-4.6, -2), { col: C2 }); for (let z = -4.4; z < -2; z += .4) { const q = cut(z - .01, z)[0]; b.frame(p, z, q[1] - .035, q[2] - .035, .05, .05, 16, {}, q[3]); }
+  for (const s of [-1, 1]) {
+    p = part(s < 0 ? 'Toma izquierda' : 'Toma derecha'); b.loft(p, [[-.6, .16, .3, -.1], [.6, .27, .36, -.1], [1.5, .27, .38, -.1]], { at: q => add(q, [s * .78, 0, 0]), hard: 1, col: C2, inner: K, size: .34 });
+    p = part(s < 0 ? 'Ala izquierda' : 'Ala derecha', { vol: .8 });
+    b.wing(p, [s * .7, 0, .9], 3.7, [s * 4.1, -.04, -2], .95, .26, [0, 1, 0], { col: C, inner: 0x9aa65a, size: .4 });
+    b.box(p, [s * 1.55, 0, -1], [.9, .09, 1.1], { col: 0x9a8f74 }, [3, 1, 3]); b.rod(p, [s * 4.12, -.04, -3.1], [s * 4.12, -.04, -1.4], .05, { col: W, ext: 1, r2: .035 });
+    p = part(s < 0 ? 'Canard izq.' : 'Canard der.'); b.wing(p, [s * .5, .1, 2.1], 1, [s * 1.65, .12, 1.2], .45, .07, [0, 1, 0], { col: C2, size: .3 });
+    p = part(s < 0 ? 'Deriva izq.' : 'Deriva der.'); b.wing(p, [s * .6, .3, -2.5], 1.8, [s * 1.1, 1.95, -3.75], .85, .12, [s * -.95, .3, 0], { col: C2, size: .34 }); b.wing(p, [s * .82, 1.02, -3.13], .02, [s * 1.1, 1.97, -3.76], .84, .13, [s * -.95, .3, 0], { col: OR, size: .34 });
+    p = part(s < 0 ? 'Motor izquierdo' : 'Motor derecho', { vol: .7 }); const X = s * .36, at = q => add(q, [X, -.02, 0]);
+    b.loft(p, [[-4.5, .3], [-1.6, .33]], { at, hard: 1, col: STEEL, inner: 0x7a4c34, mat: 0, ext: 0, size: .36, th: .02 });
+    for (let i = 0; i < 5; i++) b.fan(p, -1.75 - i * .2, .12 + i * .012, .3, 14, .8, { col: i % 2 ? 0x9ba1aa : 0xc3c8cf }, X, -.02); for (let i = 0; i < 2; i++) b.fan(p, -3.3 - i * .2, .15, .28, 16, -.8, { col: 0x8a6a4e }, X, -.02);
+    b.rod(p, [X, -.02, -3.6], [X, -.02, -1.6], .05, { col: STEEL }); for (let i = 0; i < 8; i++) { const a = i / 8 * TAU; b.rod(p, [X + Math.cos(a) * .21, -.02 + Math.sin(a) * .21, -3.15], [X + Math.cos(a) * .21, -.02 + Math.sin(a) * .21, -2.75], .05, { col: GOLD }); }
+    for (let i = 0; i < 14; i++) { const a0 = i / 14 * TAU, a1 = a0 + TAU / 14 * .94, q = (a, r, z) => [X + Math.cos(a) * r, -.02 + Math.sin(a) * r, z]; b.prism(p, [q(a0, .33, -4.5), q(a1, .33, -4.5), q(a1, .3, -4.5), q(a0, .3, -4.5)], [q(a0, .25, -5.15), q(a1, .25, -5.15), q(a1, .235, -5.15), q(a0, .235, -5.15)], { col: DG, ext: 1 }); }
+    p = part(s < 0 ? 'Misiles izq.' : 'Misiles der.', { vol: .8 });
+    for (const x of [1.7, 2.6]) { b.box(p, [s * x, -.17, -1.4], [.07, .2, .7], { col: C2, str: .7, ext: 1 }, [1, 1, 2]); const z0 = -2.3, a = q => add(q, [s * x, -.34, 0]); b.loft(p, [[z0, .085], [z0 + 1.6, .085], [z0 + 1.85, .05], [z0 + 1.95, .01]], { at: a, hard: 1, col: W, mat: 0, size: .22, th: .02 }); b.rod(p, a([0, 0, z0 + .5]), a([0, 0, z0 + .8]), .088, { col: OR, k: 10, seg: 9, ext: 1 }); for (let i = 0; i < 4; i++) { const c = Math.cos(i * 1.57 + .78), n = Math.sin(i * 1.57 + .78); for (const [z, h] of [[z0 + .02, .16], [z0 + 1.2, .1]]) b.prism(p, [a([c * .08, n * .08, z]), a([c * .08, n * .08, z + .24]), a([c * .085 + .008, n * .085, z + .24]), a([c * .085 + .008, n * .085, z])], [a([c * (.08 + h), n * (.08 + h), z]), a([c * (.08 + h), n * (.08 + h), z + .1]), a([c * (.08 + h) + .008, n * (.08 + h), z + .1]), a([c * (.08 + h) + .008, n * (.08 + h), z])], { col: GR, ext: 1 }); } }
+  }
+  return b;
+}
+
+function ship(d) {
+  const b = new Builder(d); let p = b.part('Puente de mando');
+  b.loft(p, [[4.6, .72], [5.3, .62], [5.9, .4], [6.25, .12], [6.3, .01]], { col: W, mat: 3 });
+  b.loft(p, [[5.06, .7, .7, .04], [5.5, .6, .6, .04], [5.85, .46, .46, .04]], { a0: .5, a1: Math.PI - .5, col: 0x10202c, inner: 0x10202c, mat: 5, size: .25, str: .5 });
+  b.box(p, [0, -.15, 5], [.9, .04, .8], { col: GR }, [4, 1, 3]); for (const x of [-.25, .25]) { b.box(p, [x, 0, 5], [.2, .05, .22], { col: K }); b.box(p, [x, .16, 4.9], [.2, .34, .05], { col: K }); } b.box(p, [0, .05, 5.45], [.6, .2, .12], { col: DG }, [4, 1, 1]);
+  p = b.part('Hábitat'); b.loft(p, [[2.5, .5], [2.75, .95], [4.2, .95], [4.6, .72]], { hard: 1, col: W }); b.loft(p, [[3.3, .965], [3.55, .965]], { hard: 1, col: OR, th: .015 }); for (let z = 2.8; z < 4.3; z += .35) b.frame(p, z, .91, .91, .05, .06, 18);
+  b.box(p, [0, -.3, 3.5], [1.5, .04, 1.4], { col: GR }, [5, 1, 5]); for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; b.box(p, [Math.cos(a) * .72, Math.sin(a) * .72, 3.1 + (i % 3) * .4], [.22, .22, .3], { col: [W, DG, GOLD][i % 3] }); }
+  p = b.part('Anillo de gravedad');
+  const R = 2.35, r = .3, ring = (u, v) => { const a = u * TAU, q = v * TAU, k = R + Math.cos(q) * r; return [Math.cos(a) * k, Math.sin(a) * k, 1.6 + Math.sin(q) * r * 1.35]; };
+  for (let i = 0; i < 8; i++) { const S = (u, v) => ring((i + v) / 8, u); b.patch(p, S, TAU * r * 1.15, R * TAU / 8, { per: true, col: i % 4 === 0 ? OR : W, segU: 16, segV: 6, size: .4, sign: -1 }); }
+  for (let i = 0; i < 32; i++) { const a = i / 32 * TAU; b.box(p, [Math.cos(a) * R, Math.sin(a) * R, 1.6], [.3, .3, .36], { col: [DG, GR, GOLD, W][i % 4], rot: q => [Math.cos(a) * q[0] - Math.sin(a) * q[1], Math.sin(a) * q[0] + Math.cos(a) * q[1], q[2]] }, [2, 1, 2]); }
+  p = b.part('Radios y buje'); b.loft(p, [[1.1, .34], [1.25, .52], [1.95, .52], [2.1, .34]], { hard: 1, col: GR });
+  for (let i = 0; i < 4; i++) { const a = i / 4 * TAU + .39, c = Math.cos(a), s = Math.sin(a); b.loft(p, [[.5, .13], [2.08, .13]], { hard: 1, at: q => [c * q[2] - s * q[0], s * q[2] + c * q[0], 1.6 + q[1]], col: W, size: .3 }); for (const z of [-.3, .3]) b.rod(p, [c * .5, s * .5, 1.6 + z], [c * 2.1, s * 2.1, 1.6 + z * .6], .022, { col: STEEL, ext: 1 }); }
+  p = b.part('Espina estructural'); const q4 = [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(v => [v[0] * .24, v[1] * .24]);
+  for (const c of q4) b.rod(p, [c[0], c[1], -3.7], [c[0], c[1], 2.6], .035, { col: STEEL, str: 1.5, ext: 1 });
+  for (let i = 0; i < 14; i++) { const z = -3.6 + i * .44; for (let j = 0; j < 4; j++) { const a = q4[j], c = q4[(j + 1) % 4]; b.rod(p, [...a, z], [...c, z], .02, { col: STEEL, ext: 1 }); b.rod(p, [...a, z], [...c, z + .44], .016, { col: GR, ext: 1 }); } }
+  b.rod(p, [0, 0, -3.7], [0, 0, 2.5], .06, { col: GOLD }); b.rod(p, [.1, .1, -3.7], [.1, .1, 2.5], .03, { col: OR });
+  for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2; p = b.part('Tanque ' + 'ABCD'[i], { vol: 1 }); const c = [Math.cos(a) * .92, Math.sin(a) * .92, -.35 - (i % 2) * 1.35]; b.ball(p, c, .62, { col: i % 2 ? 0xd9dde2 : GOLD, mat: i % 2 ? 1 : 6, inner: STEEL, size: .36 }); b.rod(p, [Math.cos(a) * .24, Math.sin(a) * .24, c[2]], [Math.cos(a) * .36, Math.sin(a) * .36, c[2]], .09, { col: GR, ext: 1 }); }
+  for (const s of [-1, 1]) {
+    p = b.part(s < 0 ? 'Panel solar izq.' : 'Panel solar der.'); b.rod(p, [s * .24, 0, -2.75], [s * 4.9, 0, -2.75], .04, { col: STEEL, ext: 1 });
+    for (let i = 0; i < 4; i++) for (const t of [-1, 1]) b.patch(p, (u, v) => [s * (1.25 + i * .93 + u * .87), .0, -2.75 + t * (.06 + v * 1)], .87, 1, { col: 0x15245c, inner: 0xb8b2a0, mat: 4, size: .3, th: .025, str: .55, sign: s * t > 0 ? -1 : 1 });
+    p = b.part(s < 0 ? 'Radiador sup.' : 'Radiador inf.'); b.rod(p, [0, s * .24, -2.75], [0, s * 2.5, -2.75], .035, { col: STEEL, ext: 1 }); for (const t of [-1, 1]) b.patch(p, (u, v) => [0, s * (.75 + u * 1.75), -2.75 + t * (.05 + v * .62)], 1.75, .62, { col: W, inner: W, size: .28, th: .025, str: .55 });
+  }
+  p = b.part('Reactor', { vol: 1.6 }); b.loft(p, [[-4.5, .95], [-4.1, 1], [-3.7, .4]], { hard: 1, col: DG, mat: 3 }); b.ball(p, [0, 0, -4.05], .34, { col: GOLD, size: .25, ext: 0 }); b.box(p, [0, 0, -4.5], [1.2, 1.2, .06], { col: GR, str: 1.4 }, [5, 5, 1]);
+  p = b.part('Toberas'); for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + Math.PI / 4, x = Math.cos(a) * .55, y = Math.sin(a) * .55; b.loft(p, bell(-4.5, .14, .44, 1.25), { at: q => add(q, [x, y, 0]), col: 0x5b5e66, inner: 0x7a4c34, mat: 0, size: .28, th: .025 }); for (let k = 0; k < 3; k++) b.rod(p, [x + Math.cos(k * 2.1) * .3, y + Math.sin(k * 2.1) * .3, -4.5], [x + Math.cos(k * 2.1) * .22, y + Math.sin(k * 2.1) * .22, -5], .02, { col: STEEL, ext: 1 }); }
+  p = b.part('Antena'); b.rod(p, [0, .9, 3.9], [0, 1.7, 3.9], .035, { col: STEEL, ext: 1 }); b.loft(p, [[0, .03], [.08, .3], [.28, .58]], { at: q => [q[0], 1.7 + q[2] * .8 + q[1] * .35, 3.9 + q[2] * .5 - q[1] * .9], col: W, inner: W, size: .24, th: .015 }); b.rod(p, [0, 1.7, 3.9], [0, 2.15, 4.15], .015, { col: K, ext: 1 });
+  return b;
+}
+const VEH = {
+  nave: { name: 'Nave', make: ship, den: n => n / 3000 },
+  cohete: { name: 'Cohete', make: rocket, den: n => n / 3000 },
+  caza: { name: 'Caza', make: jet, den: n => n / 3000 },
+};
+function buildVehicle(k, target) { // dos pasadas para acercarse al número de piezas pedido
+  let d = VEH[k].den(target), b;
+  for (let i = 0; i < 3; i++) { setSeed(11); b = VEH[k].make(d); const r = target / b.sh.length; if (Math.abs(r - 1) < .06 || i == 2) break; d *= Math.pow(r, 1.15); if (d < .2) d = .2; }
+  return b.finish();
+}
+return { buildVehicle, VEH };
+})();
+const { Sim, qrot, qinv } = (() => {
+// ---------- Simulación: sólidos rígidos formados por fragmentos con enlaces que se rompen ----------
+const R = Math.random, RS = () => Math.random() * 2 - 1;
+const qrot = (b, x, y, z) => {
+  const tx = 2 * (b.qy * z - b.qz * y), ty = 2 * (b.qz * x - b.qx * z), tz = 2 * (b.qx * y - b.qy * x);
+  return [x + b.qw * tx + b.qy * tz - b.qz * ty, y + b.qw * ty + b.qz * tx - b.qx * tz, z + b.qw * tz + b.qx * ty - b.qy * tx];
+};
+const qinv = (b, x, y, z) => qrot({ qx: -b.qx, qy: -b.qy, qz: -b.qz, qw: b.qw }, x, y, z);
+
+class Sim {
+  constructor(built, fx) {
+    const S = built.sh, n = this.n = S.length; this.S = S; this.fx = fx; this.parts = built.parts; this.TW = 768; this.TH = Math.ceil(n / 256);
+    const F = k => new Float32Array(k);
+    this.c = F(n * 3); this.m = F(n); this.r = F(n); this.w = F(n * 3); this.heat = F(n); this.soot = F(n); this.scale = F(n).fill(1); this.fade = new Uint8Array(n);
+    this.lost = new Uint8Array(n); this.body = new Int32Array(n); this.ext = new Uint8Array(n); this.part = new Int16Array(n);
+    S.forEach((s, i) => { this.c.set(s.c, i * 3); this.m[i] = s.m; this.r[i] = s.r; this.ext[i] = s.ext; this.part[i] = s.part; });
+    const B = built.bonds, nb = this.nb = B.length; this.ba = new Int32Array(nb); this.bb = new Int32Array(nb); this.bs = F(nb); this.bh = F(nb);
+    const deg = new Int32Array(n + 1); B.forEach((b, i) => { this.ba[i] = b[0]; this.bb[i] = b[1]; this.bs[i] = b[2]; deg[b[0] + 1]++; deg[b[1] + 1]++; });
+    for (let i = 0; i < n; i++) deg[i + 1] += deg[i]; this.off = deg; const at = deg.slice(); this.adj = new Int32Array(nb * 2);
+    for (let i = 0; i < nb; i++) { this.adj[at[this.ba[i]]++] = i; this.adj[at[this.bb[i]]++] = i; }
+    this.tex = F(this.TW * this.TH * 4); this.lab = new Int32Array(n);
+    this.pTot = new Int32Array(this.parts.length); for (let i = 0; i < nb; i++) { this.pTot[this.part[this.ba[i]]]++; this.pTot[this.part[this.bb[i]]]++; }
+    this.pBrk = new Int32Array(this.parts.length); this.fuel = true;
+  }
+  reset(pose, env) {
+    this.env = env; this.t = 0; this.broken = 0; this.heat.fill(0); this.soot.fill(0); this.scale.fill(1); this.fade.fill(0); this.lost.fill(0); this.bh.fill(1); this.pBrk.fill(0);
+    this.timers = []; this.boom = this.parts.map(() => false); this.bodies = []; this.dirty = new Set(); this.body.fill(0); this.entryT = 0; this.lastC = -9; this.rocks = []; this.weak = []; this.wave = null; this.entry = 0; this.drop = false;
+    const b = { sh: Int32Array.from({ length: this.n }, (_, i) => i), px: 0, py: 0, pz: 0, qx: 0, qy: 0, qz: 0, qw: 1, vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0, held: env.ground, sleep: 0, id: 0, ...pose };
+    this.props(b); const o = qrot(b, b.cx, b.cy, b.cz); b.px += o[0]; b.py += o[1]; b.pz += o[2];
+    this.bodies.push(b); this.main = b;
+    // Puntos de apoyo en tierra: los fragmentos más bajos
+    this.anchor = new Uint8Array(this.n); this.sync();
+    if (env.ground) { const y = [...Array(this.n).keys()].sort((a, b) => this.w[a * 3 + 1] - this.w[b * 3 + 1]); y.slice(0, Math.max(14, this.n * .012 | 0)).forEach(i => this.anchor[i] = 1); }
+  }
+  props(b) {
+    let M = 0, x = 0, y = 0, z = 0, r = 0; const { c, m } = this;
+    for (const i of b.sh) { M += m[i]; x += c[i * 3] * m[i]; y += c[i * 3 + 1] * m[i]; z += c[i * 3 + 2] * m[i]; }
+    x /= M; y /= M; z /= M; let a = 0, e = 0, d = 0;
+    for (const i of b.sh) { const X = c[i * 3] - x, Y = c[i * 3 + 1] - y, Z = c[i * 3 + 2] - z, k = this.r[i] ** 2 * .3 + 1e-4; a += m[i] * (Y * Y + Z * Z + k); e += m[i] * (X * X + Z * Z + k); d += m[i] * (X * X + Y * Y + k); r = Math.max(r, Math.hypot(X, Y, Z) + this.r[i]); }
+    Object.assign(b, { m: M, cx: x, cy: y, cz: z, ix: a, iy: e, iz: d, rad: r });
+  }
+  spin(b, x, y, z) { const l = qinv(b, x, y, z), w = qrot(b, l[0] / b.ix, l[1] / b.iy, l[2] / b.iz); b.wx += w[0]; b.wy += w[1]; b.wz += w[2]; }
+  hurt(k, d) { // daño a un enlace
+    if (this.bh[k] <= 0) return false; const was = this.bh[k]; this.bh[k] -= d / this.bs[k];
+    if (this.bh[k] <= 0) { this.snap(k); return true; }
+    if (was > .4 && this.bh[k] <= .4) this.weak.push(k); return false;
+  }
+  snap(k) {
+    this.bh[k] = 0; this.broken++; const a = this.ba[k], b = this.bb[k]; this.lost[a] = this.lost[b] = 1; this.pBrk[this.part[a]]++; this.pBrk[this.part[b]]++;
+    const B = this.bodies[this.body[a]]; if (B) this.dirty.add(B);
+    for (const p of [this.part[a], this.part[b]]) { const P = this.parts[p]; if (P.vol && this.fuel && !this.boom[p] && this.pBrk[p] > this.pTot[p] * .2) { this.boom[p] = true; this.timers.push({ t: this.t + .12 + R() * .7, p }); } }
+  }
+  each(i, f) { for (let k = this.off[i]; k < this.off[i + 1]; k++) f(this.adj[k]); }
+  split() {
+    if (!this.dirty.size) return; const { lab, ba, bb, bh } = this;
+    for (const b of this.dirty) {
+      for (const i of b.sh) lab[i] = -1; const comps = [];
+      for (const s of b.sh) if (lab[s] < 0) { const q = [s]; lab[s] = 1; for (let h = 0; h < q.length; h++) { const i = q[h]; for (let a = this.off[i]; a < this.off[i + 1]; a++) { const k = this.adj[a]; if (bh[k] <= 0) continue; const j = ba[k] === i ? bb[k] : ba[k]; if (lab[j] < 0) { lab[j] = 1; q.push(j); } } } comps.push(q); }
+      if (comps.length < 2) continue; comps.sort((x, y) => y.length - x.length);
+      const o = { ...b };
+      comps.forEach((q, ix) => {
+        const n = ix ? { ...o } : b; n.sh = Int32Array.from(q); this.props(n);
+        const d = qrot(o, n.cx - o.cx, n.cy - o.cy, n.cz - o.cz); n.px = o.px + d[0]; n.py = o.py + d[1]; n.pz = o.pz + d[2];
+        n.vx = o.vx + o.wy * d[2] - o.wz * d[1]; n.vy = o.vy + o.wz * d[0] - o.wx * d[2]; n.vz = o.vz + o.wx * d[1] - o.wy * d[0]; n.sleep = 0;
+        if (o.held) { let a = 0; for (const i of q) a += this.anchor[i]; n.held = a > 5 && q.length > 12; }
+        if (ix) { const k = q.length < 4 ? 1 : .12; n.vx += RS() * .5 * k; n.vy += RS() * .5 * k; n.vz += RS() * .5 * k; n.wx += RS() * 3 * k; n.wy += RS() * 3 * k; n.wz += RS() * 3 * k; n.id = this.bodies.length; this.bodies.push(n); for (const i of q) this.body[i] = n.id; }
+      });
+    }
+    this.dirty.clear(); let g = this.main; for (const b of this.bodies) if (b.sh.length > g.sh.length) g = b; this.main = g;
+  }
+  // Impulso proporcional a la masa: cada fragmento recibe un cambio de velocidad (dv)
+  push(fn) {
+    for (const b of this.bodies) {
+      let x = 0, y = 0, z = 0, tx = 0, ty = 0, tz = 0, hit = 0;
+      for (const i of b.sh) { const d = fn(i, b); if (!d) continue; hit = 1; const m = this.m[i], X = d[0] * m, Y = d[1] * m, Z = d[2] * m; x += X; y += Y; z += Z; const rx = this.w[i * 3] - b.px, ry = this.w[i * 3 + 1] - b.py, rz = this.w[i * 3 + 2] - b.pz; tx += ry * Z - rz * Y; ty += rz * X - rx * Z; tz += rx * Y - ry * X; }
+      if (!hit) continue; b.sleep = 0; if (b.held) continue;
+      b.vx += x / b.m; b.vy += y / b.m; b.vz += z / b.m; this.spin(b, tx, ty, tz);
+      if (b.sh.length < 5) { const s = Math.min(9, Math.hypot(x, y, z) / b.m * 1.2); b.wx += RS() * s; b.wy += RS() * s; b.wz += RS() * s; }
+      this.cap(b);
+    }
+  }
+  cap(b) { const w = Math.hypot(b.wx, b.wy, b.wz), M = b.sh.length > 60 ? 2.5 : 14; if (w > M) { const k = M / w; b.wx *= k; b.wy *= k; b.wz *= k; } const v = Math.hypot(b.vx, b.vy, b.vz); if (v > 34) { const k = 34 / v; b.vx *= k; b.vy *= k; b.vz *= k; } }
+  crack(p, R0, count, prob) { // grietas: planos irregulares que cortan enlaces y dan trozos grandes
+    const { w, ba, bb } = this;
+    for (let q = 0; q < count; q++) {
+      let nx = RS(), ny = RS(), nz = RS(), l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l; const o = RS() * R0 * .55, f = R() * 9, g = 2 + R() * 2;
+      const side = i => { const x = w[i * 3] - p[0], y = w[i * 3 + 1] - p[1], z = w[i * 3 + 2] - p[2]; return x * nx + y * ny + z * nz - o + Math.sin(x * g + f) * .1 + Math.sin(y * g + z * 2.3 + f) * .12; };
+      for (let k = 0; k < this.nb; k++) { if (this.bh[k] <= 0) continue; const a = ba[k], d = Math.hypot(w[a * 3] - p[0], w[a * 3 + 1] - p[1], w[a * 3 + 2] - p[2]); if (d > R0) continue; if (side(a) * side(bb[k]) < 0 && R() < prob * (1.35 - d / R0)) this.snap(k); }
+    }
+  }
+  blast(p, R0, E, o = {}) {
+    const { w } = this, dist = i => Math.hypot(w[i * 3] - p[0], w[i * 3 + 1] - p[1], w[i * 3 + 2] - p[2]);
+    for (let i = 0; i < this.n; i++) { const d = dist(i); if (d > R0 * 1.6) continue; const f = Math.pow(1 - d / (R0 * 1.6), 1.6); this.each(i, k => this.hurt(k, f * E * (.7 + R() * 2))); if (d < R0 * 1.2) { this.heat[i] = Math.min(2.4, this.heat[i] + f * (o.heat ?? 1.6) * R()); this.soot[i] = Math.min(1, this.soot[i] + f * (.5 + R())); } }
+    this.crack(p, R0 * 2.4, o.cracks ?? Math.round(2 + E * 1.3), .9); this.split();
+    const V = (o.v ?? 7) * Math.sqrt(E);
+    this.push((i, b) => { const d = dist(i); if (d > R0 * 2.6) return 0; const f = Math.pow(1 - d / (R0 * 2.6), 1.5) * V * (b.sh.length < 6 ? .5 + R() : .55), l = d || 1; return [(w[i * 3] - p[0]) / l * f, (w[i * 3 + 1] - p[1]) / l * f, (w[i * 3 + 2] - p[2]) / l * f]; });
+  }
+  pierce(p, d, rad, E) { // proyectil cinético: agujero de entrada y cono de salida
+    const { w } = this, info = i => { const x = w[i * 3] - p[0], y = w[i * 3 + 1] - p[1], z = w[i * 3 + 2] - p[2], s = x * d[0] + y * d[1] + z * d[2]; return [s, x - d[0] * s, y - d[1] * s, z - d[2] * s]; };
+    const hit = new Map();
+    for (let i = 0; i < this.n; i++) { const q = info(i), L = Math.hypot(q[1], q[2], q[3]), r = rad * (1 + Math.max(0, q[0]) * .35); if (q[0] < -rad || L > r * 2) continue; const f = 1 - L / (r * 2); hit.set(i, [f, q, L]); this.each(i, k => this.hurt(k, f * f * E * (1 + R()) * 2.4)); if (f > .5) { this.heat[i] = Math.min(2.2, this.heat[i] + f * 1.5); this.soot[i] = Math.min(1, this.soot[i] + f * .5); } }
+    this.crack(p, 1.2 + E * .9, Math.round(E * 1.5), .75); this.split();
+    this.push((i, b) => { const h = hit.get(i); if (!h) return 0; const v = h[0] * (b.sh.length < 8 ? 9 + R() * 12 : 4) * Math.sqrt(E), l = h[2] || 1, s = v * .35; return [d[0] * v + h[1][1] / l * s, d[1] * v + h[1][2] / l * s, d[2] * v + h[1][3] / l * s]; });
+  }
+  beam(p, d, dt, E) { // láser: calienta y corta todo lo que encuentra en la línea
+    const { w } = this, rad = .13 + E * .03; let n = 0;
+    for (let i = 0; i < this.n; i++) { const x = w[i * 3] - p[0], y = w[i * 3 + 1] - p[1], z = w[i * 3 + 2] - p[2], s = x * d[0] + y * d[1] + z * d[2]; if (s < -.2) continue; const L = Math.hypot(x - d[0] * s, y - d[1] * s, z - d[2] * s) - this.r[i] * .5; if (L > rad) continue; const f = s < .4 ? 1 : .55; this.heat[i] = Math.min(3, this.heat[i] + dt * 9 * f * E); this.soot[i] = Math.min(1, this.soot[i] + dt * 2); if (this.heat[i] > 1.1) this.each(i, k => { if (this.hurt(k, dt * 11 * E * f)) n++; }); }
+    if (n) { this.split(); this.push((i, b) => b.sh.length < 5 && this.heat[i] > 1.1 && Math.abs(w[i * 3] - p[0]) < .5 && Math.abs(w[i * 3 + 1] - p[1]) < .5 ? [RS() * .5 - d[0] * .6, RS() * .5 - d[1] * .6, RS() * .5 - d[2] * .6] : 0); }
+    return n;
+  }
+  rock(p, v, r) { this.rocks.push({ p, v, r, life: 0, ax: RS(), ay: RS(), hit: 0 }); }
+  step(dt) {
+    this.t += dt; const { w, env } = this;
+    for (let i = this.timers.length - 1; i >= 0; i--) { const T = this.timers[i]; if (this.t < T.t) continue; this.timers.splice(i, 1); this.detonate(T.p); }
+    // Fatiga: los enlaces dañados acaban cediendo
+    for (let i = this.weak.length - 1; i >= 0; i--) { const k = this.weak[i]; if (this.bh[k] <= 0 || R() < dt * .5) { if (this.bh[k] > 0 && R() < .45) this.snap(k); this.weak[i] = this.weak[this.weak.length - 1]; this.weak.pop(); } }
+    for (const a of this.rocks) {
+      a.life += dt; a.p[0] += a.v[0] * dt; a.p[1] += a.v[1] * dt; a.p[2] += a.v[2] * dt; let n = 0, c = null; const hit = new Set(), sp = Math.hypot(...a.v);
+      for (let i = 0; i < this.n; i++) { const d = Math.hypot(w[i * 3] - a.p[0], w[i * 3 + 1] - a.p[1], w[i * 3 + 2] - a.p[2]) - this.r[i] * .4; if (d > a.r * 1.5) continue; const in_ = d < a.r; if (in_) { hit.add(i); c = [w[i * 3], w[i * 3 + 1], w[i * 3 + 2]]; } this.each(i, k => { if (this.hurt(k, in_ ? 2.5 : sp * dt * .55 * R())) n++; }); if (in_) { this.heat[i] = Math.max(this.heat[i], .5 * R()); this.soot[i] = Math.min(1, this.soot[i] + .1); } }
+      if (hit.size) {
+        if (!a.hit) { a.hit = 1; this.crack(c, a.r * 3.6, 4, .85); this.fx('hit', c, a.r); } this.split();
+        this.push((i, b) => { if (!hit.has(i)) return 0; const x = w[i * 3] - a.p[0], y = w[i * 3 + 1] - a.p[1], z = w[i * 3 + 2] - a.p[2], l = Math.hypot(x, y, z) || 1, k = sp * .45 * (.6 + R() * .7), o = b.sh.length < 8 ? 1 : .8; return [(a.v[0] * .75 + x / l * k - b.vx) * o, (a.v[1] * .75 + y / l * k - b.vy) * o, (a.v[2] * .75 + z / l * k - b.vz) * o]; });
+        const s = Math.max(.35, 1 - n * .0005 * 1.1 / a.r ** 2); a.v = a.v.map(v => v * s); if (n) this.fx('grind', c, n);
+      }
+      if (env.ground && a.p[1] < a.r * .8) { if (a.v[1] < -3) this.fx('dust', [a.p[0], .1, a.p[2]], a.r * 3); a.p[1] = a.r * .8; a.v[1] = Math.abs(a.v[1]) * .2; a.v[0] *= 1 - dt * 2; a.v[2] *= 1 - dt * 2; } else if (env.ground) a.v[1] -= 7 * dt;
+    }
+    this.rocks = this.rocks.filter(a => a.life < 14);
+    if (this.entry > 0) this.reentry(dt);
+    if (this.wave) this.dissolve(dt);
+    this.split(); const g = env.ground && (this.bodies.length > 0), I = this.entry, fl = env.flow;
+    for (const b of this.bodies) {
+      const n = b.sh.length;
+      if (g) { if (b.held || b.sleep > 30) continue; b.vy -= 7 * dt; const k = 1 - dt * (n < 6 ? .5 : .05); b.vx *= k; b.vy *= k; b.vz *= k; b.wx *= k; b.wy *= k; b.wz *= k; }
+      if (I > 0 && b !== this.main) { const a = I * 30 / (1 + Math.sqrt(n) * .35) * dt; b.vx += fl[0] * a; b.vy += fl[1] * a; b.vz += fl[2] * a; if (n < 40) { b.wx += RS() * a * .5; b.wy += RS() * a * .5; b.wz += RS() * a * .5; } this.cap(b); }
+      b.px += b.vx * dt; b.py += b.vy * dt; b.pz += b.vz * dt;
+      const h = dt / 2, { qx, qy, qz, qw, wx, wy, wz } = b; b.qx += h * (wx * qw + wy * qz - wz * qy); b.qy += h * (wy * qw + wz * qx - wx * qz); b.qz += h * (wz * qw + wx * qy - wy * qx); b.qw -= h * (wx * qx + wy * qy + wz * qz);
+      const l = 1 / Math.hypot(b.qx, b.qy, b.qz, b.qw); b.qx *= l; b.qy *= l; b.qz *= l; b.qw *= l;
+      if (g && b.py - b.rad < 0) this.ground(b, dt);
+    }
+    const cool = Math.exp(-dt * (g ? .55 : .33)); for (let i = 0; i < this.n; i++) { this.heat[i] *= cool; if (this.fade[i]) this.scale[i] = Math.max(0, this.scale[i] - dt * .45); }
+    this.split(); this.sync();
+  }
+  ground(b, dt) {
+    const n = b.sh.length, one = n < 5; let pen = 0, big = 0, at = null, hits = 0;
+    for (const i of b.sh) {
+      const o = qrot(b, this.c[i * 3] - b.cx, this.c[i * 3 + 1] - b.cy, this.c[i * 3 + 2] - b.cz), s = this.S[i]; let y = b.py + o[1]; if (y > this.r[i] + .03) continue;
+      const nn = qrot(b, ...s.n), k = s.flat ? Math.sqrt(Math.max(0, 1 - nn[1] * nn[1])) : .8, e = this.r[i] * k; y -= e + .02; if (y > 0) continue;
+      pen = Math.max(pen, -y); const sg = nn[1] > 0 ? 1 : -1, rx = o[0] + (s.flat ? nn[0] * sg * e : 0), ry = o[1] - e, rz = o[2] + (s.flat ? nn[2] * sg * e : 0);
+      const vx = b.vx + b.wy * rz - b.wz * ry, vy = b.vy + b.wz * rx - b.wx * rz, vz = b.vz + b.wx * ry - b.wy * rx; if (vy >= 0) continue;
+      const l = qinv(b, -rz, 0, rx), inv = 1 / b.m + l[0] * l[0] / b.ix + l[1] * l[1] / b.iy + l[2] * l[2] / b.iz; let j = -(1 + (vy < -1.5 ? .22 : 0)) * vy / inv;
+      if (!one && vy < -2.6) { const D = (-vy - 2.4) * .6; this.each(i, q => { this.hurt(q, D * (.4 + R())); const z = this.ba[q] === i ? this.bb[q] : this.ba[q]; if (R() < .3) this.each(z, q2 => this.hurt(q2, D * .4 * R())); }); this.soot[i] = Math.min(1, this.soot[i] + .2); if (vy < big) { big = vy; at = [b.px + rx, .05, b.pz + rz]; } j = Math.min(j, this.m[i] * 110); hits++; }
+      const t = Math.hypot(vx, vz), jf = Math.min(.55 * j, t / inv), fx = t ? -vx / t * jf : 0, fz = t ? -vz / t * jf : 0;
+      b.vx += fx / b.m; b.vy += j / b.m; b.vz += fz / b.m; this.spin(b, ry * fz - rz * j, rz * fx - rx * fz, rx * j - ry * fx);
+    }
+    if (pen > 0) { b.py += pen * .6; const e = Math.hypot(b.vx, b.vy, b.vz) + Math.hypot(b.wx, b.wy, b.wz) * .3; const k = 1 - Math.min(.5, dt * 5); b.wx *= k; b.wy *= k; b.wz *= k; b.sleep = e < .45 ? b.sleep + 1 : 0; this.cap(b); }
+    if (hits && at) { if (big < -4 && this.t - (this.lastC || -9) > .3) { this.lastC = this.t; this.crack(at, 3.2, 3, .8); this.fx('hit', at, 1.2); } this.fx('dust', at, Math.min(3, hits * .3)); }
+  }
+  reentry(dt) {
+    const f = this.env.flow, b = this.main, I = this.entry, w = this.w; this.entryT = (this.entryT || 0) + dt; let far = 1e9;
+    for (const i of b.sh) { const s = w[i * 3] * f[0] + w[i * 3 + 1] * f[1] + w[i * 3 + 2] * f[2]; if (s < far) far = s; }
+    for (const B of this.bodies) for (const i of B.sh) {
+      if (!this.ext[i] && !this.lost[i]) continue; const s = this.S[i], nn = qrot(B, ...s.n), face = s.flat ? Math.max(.12, (B === b && !this.lost[i] ? -1 : 1) * (nn[0] * f[0] + nn[1] * f[1] + nn[2] * f[2]) * (B === b ? 1 : 0) + (this.lost[i] ? .35 : 0)) : .6;
+      const lead = B === b ? 1 / (1 + Math.max(0, w[i * 3] * f[0] + w[i * 3 + 1] * f[1] + w[i * 3 + 2] * f[2] - far) * .3) : .6; const q = face * (.3 + lead) * I; this.heat[i] = Math.min(2.6, this.heat[i] + q * dt * 1.5); this.soot[i] = Math.min(1, this.soot[i] + q * dt * .25);
+      if (this.heat[i] > .85 && R() < dt * 5) this.each(i, k => this.hurt(k, (this.heat[i] - .7) * (.16 + R() * .5) * I));
+    }
+    if (R() < dt * .35 * I * Math.min(1, this.entryT * .4)) { const i = b.sh[R() * b.sh.length | 0]; this.crack([w[i * 3], w[i * 3 + 1], w[i * 3 + 2]], 1.6, 2, .8); this.fx('grind', [w[i * 3], w[i * 3 + 1], w[i * 3 + 2]], 30); }
+  }
+  dissolve(dt) { // frente que convierte la estructura en fragmentos sueltos
+    const W = this.wave, w = this.w; const r0 = W.r; W.r += dt * W.s; let n = 0; const go = new Set();
+    for (let i = 0; i < this.n; i++) { if (W.done[i]) continue; const d = Math.hypot(w[i * 3] - W.p[0], w[i * 3 + 1] - W.p[1], w[i * 3 + 2] - W.p[2]) + Math.sin(i * 12.9) * .35; if (d > W.r) continue; W.done[i] = 1; n++; go.add(i); this.heat[i] = Math.max(this.heat[i], 1.5); this.fade[i] = 1; this.each(i, k => { if (this.bh[k] > 0) this.snap(k); }); if (n % 5 === 0) this.fx('ash', [w[i * 3], w[i * 3 + 1], w[i * 3 + 2]], 1); }
+    if (n) { this.split(); this.push(i => { if (!go.has(i)) return 0; const x = w[i * 3] - W.p[0], y = w[i * 3 + 1] - W.p[1], z = w[i * 3 + 2] - W.p[2], l = Math.hypot(x, y, z) || 1; return [x / l * .8 + RS() * .9, y / l * .8 + RS() * .9 + (this.env.ground ? 3.5 : .4), z / l * .8 + RS() * .9]; }); }
+    if (W.r > 26) this.wave = null; void r0;
+  }
+  startWave(p, s) { this.wave = { p: [...p], r: 0, s, done: new Uint8Array(this.n) }; const f = this.fuel; this.boom.fill(true); void f; }
+  detonate(p) {
+    let n = 0, c = [0, 0, 0]; for (let i = 0; i < this.n; i++) if (this.part[i] === p) { n++; for (let k = 0; k < 3; k++) c[k] += this.w[i * 3 + k]; } c = c.map(v => v / n);
+    // El depósito estalla donde sigue habiendo más masa
+    const near = [...Array(this.n).keys()].filter(i => this.part[i] === p).reduce((a, i) => { const d = Math.hypot(this.w[i * 3] - c[0], this.w[i * 3 + 1] - c[1], this.w[i * 3 + 2] - c[2]); return d < a[0] ? [d, i] : a; }, [1e9, 0])[1]; if (Math.hypot(this.w[near * 3] - c[0], this.w[near * 3 + 1] - c[1], this.w[near * 3 + 2] - c[2]) > 2) c = [this.w[near * 3], this.w[near * 3 + 1], this.w[near * 3 + 2]];
+    const V = this.parts[p].vol; this.fx('boom', c, V * 1.25); this.blast(c, .85 * Math.cbrt(V) + .35, 1.5 * V, { v: 5.5 });
+  }
+  sync() {
+    const { tex, c, w } = this; let a = 0;
+    for (const b of this.bodies) {
+      const { qx, qy, qz, qw } = b, o = qrot(b, b.cx, b.cy, b.cz), T = [b.px - o[0], b.py - o[1], b.pz - o[2]];
+      const xx = 1 - 2 * (qy * qy + qz * qz), xy = 2 * (qx * qy - qw * qz), xz = 2 * (qx * qz + qw * qy), yx = 2 * (qx * qy + qw * qz), yy = 1 - 2 * (qx * qx + qz * qz), yz = 2 * (qy * qz - qw * qx), zx = 2 * (qx * qz - qw * qy), zy = 2 * (qy * qz + qw * qx), zz = 1 - 2 * (qx * qx + qy * qy);
+      for (const i of b.sh) {
+        const x = c[i * 3], y = c[i * 3 + 1], z = c[i * 3 + 2]; w[i * 3] = xx * x + xy * y + xz * z + T[0]; w[i * 3 + 1] = yx * x + yy * y + yz * z + T[1]; w[i * 3 + 2] = zx * x + zy * y + zz * z + T[2];
+        a = i * 12; tex[a] = T[0]; tex[a + 1] = T[1]; tex[a + 2] = T[2]; tex[a + 3] = this.scale[i]; tex[a + 4] = qx; tex[a + 5] = qy; tex[a + 6] = qz; tex[a + 7] = qw; tex[a + 8] = x; tex[a + 9] = y; tex[a + 10] = z; tex[a + 11] = Math.floor(this.soot[i] * 63) * 4 + Math.min(3.9, this.heat[i]);
+      }
+    }
+  }
+}
+return { Sim, qrot, qinv };
+})();
+
+
+
+
+
+
+
+// ---------- Escena ----------
+const $ = id => document.getElementById(id), phone = Math.min(innerWidth, innerHeight) < 600, calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const store = { get() { try { return JSON.parse(localStorage.getItem('ruptura') || '{}'); } catch { return {}; } }, set(v) { try { localStorage.setItem('ruptura', JSON.stringify(v)); } catch { } } };
+const cfg = { veh: 'nave', tool: 'misil', n: phone ? 4000 : 6000, env: 'orbita', slow: true, fuel: true, snd: true, ...store.get() };
+const renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: false, powerPreference: 'high-performance' });
+let dpr = Math.min(devicePixelRatio || 1, phone ? 2 : 1.75);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(42, 1, .1, 900);
+const sun = new THREE.DirectionalLight(0xffffff, 3); sun.castShadow = true; sun.shadow.mapSize.set(phone ? 1024 : 2048, phone ? 1024 : 2048);
+Object.assign(sun.shadow.camera, { left: -11, right: 11, top: 11, bottom: -11, near: 1, far: 70 }); sun.shadow.bias = -.0006; sun.shadow.normalBias = .03; scene.add(sun, sun.target);
+const flashes = [0, 1].map(() => { const l = new THREE.PointLight(0xffa050, 0, 40, 1.6); scene.add(l); return l; }); let fi = 0;
+
+const NOISE = `float h3(vec3 p){p=fract(p*.3183+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
+float ns(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z);}
+float fbm(vec3 p){float a=.5,s=0.;for(int i=0;i<7;i++){s+=a*ns(p);p=p*2.03+7.1;a*=.5;}return s;}`;
+// El cielo se calcula una sola vez y se hornea en un cubo que también ilumina la aeronave
+const ENV = {
+  orbita: { ground: false, sun: [.25, .5, .75], flow: [0, 0, -1], sky: `vec3 sky(vec3 d){vec3 c=vec3(.0015,.002,.004);float m=pow(max(0.,1.-abs(dot(d,normalize(vec3(.5,.75,.2))))),6.);c+=m*fbm(d*5.)*vec3(.03,.028,.045);
+    vec3 C=vec3(-.1,-1.12,-.3);float b=dot(d,C),q=b*b-dot(C,C)+1.;float al=sqrt(max(0.,dot(C,C)-b*b));float rim=b>0.?exp(-abs(al-1.)*34.):0.;
+    if(q>0.&&b>0.){vec3 p=d*(b-sqrt(q))-C,n=normalize(p);float l=max(0.,dot(n,S)+.12);float land=smoothstep(.5,.56,fbm(n*3.4+3.));vec3 g=mix(vec3(.006,.03,.085),mix(vec3(.05,.075,.03),vec3(.2,.14,.075),fbm(n*9.)),land);float cl=smoothstep(.46,.74,fbm(n*6.+fbm(n*11.)*1.3));g=mix(g,vec3(.82),cl*.9);float f=pow(1.-max(0.,dot(n,-d)),3.);g=mix(g,vec3(.22,.5,1.),f*.75);c=mix(c+rim*vec3(.12,.38,1.)*1.1,g*l*1.15,smoothstep(0.,.0022,q));rim*=1.-smoothstep(0.,.0022,q)*.35;}
+    c+=rim*vec3(.12,.38,1.)*1.1*max(.06,dot(normalize(d-C*.6),S)+.5);return c;}` },
+  desierto: { ground: true, sun: [-.62, .5, .6], flow: [0, 0, -1], sky: `vec3 sky(vec3 d){float y=max(0.,d.y);vec3 c=mix(vec3(.78,.72,.64),vec3(.12,.29,.58),pow(y,.45));c+=vec3(1.,.7,.4)*pow(max(0.,dot(d,S)),9.)*.35;float cl=smoothstep(.5,.8,fbm(vec3(d.xz/(y+.12)*1.1,2.)));c=mix(c,vec3(.95,.93,.9),cl*.7*smoothstep(.03,.25,y));
+    float a=atan(d.z,d.x);for(int i=0;i<3;i++){float k=float(i);float h=.028+.05*(2.-k)*.5*smoothstep(.42,.62,ns(vec3(a*(5.+k*3.),k*9.,1.)))+.012*fbm(vec3(a*30.,k,3.));if(d.y<h)c=mix(vec3(.42,.26,.18),vec3(.68,.58,.52),.75-k*.28)*(.85+.3*ns(vec3(a*60.,d.y*260.,k)));}
+    return d.y<0.?vec3(.5,.41,.32):c;}` },
+};
+const pm = new THREE.PMREMGenerator(renderer), starGeo = new THREE.BufferGeometry();
+{ const p = [], c = []; for (let i = 0; i < 1800; i++) { const v = new THREE.Vector3().randomDirection(); if (v.y < -.12) continue; p.push(v.x * 600, v.y * 600, v.z * 600); const b = Math.pow(Math.random(), 4) * 1.6 + .12, t = Math.random(); c.push(b * (1 - t * .2), b * .95, b * (.8 + t * .3)); } starGeo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); starGeo.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); }
+const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ size: 1.7, sizeAttenuation: false, vertexColors: true, depthWrite: false })); scene.add(stars);
+const baked = {};
+function bake(k) {
+  if (baked[k]) return baked[k]; const E = ENV[k], S = new THREE.Vector3(...E.sun).normalize(), s2 = new THREE.Scene();
+  const mat = sunK => new THREE.ShaderMaterial({ side: THREE.BackSide, uniforms: { S: { value: S }, K: { value: sunK } }, vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: `varying vec3 d;uniform vec3 S;uniform float K;${NOISE}${E.sky}void main(){vec3 n=normalize(d);vec3 c=sky(n);float s=dot(n,S);c+=K*smoothstep(.9993,.9998,s)*vec3(1.,.95,.85)+K*.012*pow(max(0.,s),500.);gl_FragColor=vec4(c,1.);}` });
+  const m = new THREE.Mesh(new THREE.BoxGeometry(10, 10, 10), mat(40)); s2.add(m);
+  const size = Math.min(phone ? 1024 : 1536, renderer.capabilities.maxCubemapSize), rt = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType, generateMipmaps: false, minFilter: THREE.LinearFilter });
+  const cc = new THREE.CubeCamera(.1, 50, rt), tm = renderer.toneMapping; renderer.toneMapping = THREE.NoToneMapping; cc.update(renderer, s2); renderer.toneMapping = tm;
+  return baked[k] = { bg: rt.texture, env: pm.fromCubemap(rt.texture).texture, S };
+}
+// Suelo del campo de pruebas
+const ground = new THREE.Group(); {
+  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .97, metalness: 0, envMapIntensity: .55 });
+  m.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=(modelMatrix*vec4(position,1.)).xyz;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vW;${NOISE}`).replace('#include <color_fragment>', `float r=length(vW.xz);vec3 sand=mix(vec3(.46,.33,.22),vec3(.64,.5,.36),fbm(vec3(vW.xz*.12,1.)))*(.82+.32*ns(vec3(vW.xz*3.,2.))*smoothstep(90.,10.,r));
+    float g=fbm(vec3(vW.xz*.8,5.));vec3 con=vec3(.36,.355,.34)*(.72+.5*g);vec2 j=abs(fract(vW.xz/3.)-.5);con*=1.-.45*smoothstep(.492,.497,max(j.x,j.y));float ring=smoothstep(.12,.08,abs(r-8.2))+smoothstep(.1,.06,abs(r-4.2));con=mix(con,vec3(.75,.2,.05),ring*.75*smoothstep(.3,.6,g+.12));
+    diffuseColor.rgb=mix(con,sand,smoothstep(12.6,13.4,r+g*1.2));`); };
+  const f = new THREE.Mesh(new THREE.CircleGeometry(260, 64).rotateX(-Math.PI / 2), m); f.receiveShadow = true; ground.add(f); scene.add(ground);
+}
+const pylon = new THREE.Mesh(new THREE.CylinderGeometry(.16, .34, 1, 12), new THREE.MeshStandardMaterial({ color: 0xd9480f, roughness: .6, metalness: .2 })); pylon.castShadow = pylon.receiveShadow = true; scene.add(pylon);
+
+// ---------- Partículas: se lanzan una vez y la GPU calcula su recorrido ----------
+class Puffs {
+  constructor(n, add) {
+    this.n = n; this.i = 0; const g = this.g = new THREE.BufferGeometry(); this.a = {};
+    for (const [k, s] of [['position', 3], ['vel', 3], ['inf', 4], ['col', 3]]) { this.a[k] = new THREE.BufferAttribute(new Float32Array(n * s), s).setUsage(THREE.DynamicDrawUsage); g.setAttribute(k, this.a[k]); }
+    this.a.inf.array.fill(-99); this.u = { T: { value: 0 }, H: { value: 800 }, G: { value: 0 } };
+    this.m = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: this.u, transparent: true, depthWrite: false, blending: add ? THREE.AdditiveBlending : THREE.NormalBlending,
+      vertexShader: `attribute vec3 vel,col;attribute vec4 inf;uniform float T,H,G;varying vec4 c;varying float s;varying float k;void main(){float a=T-inf.x,l=a/inf.y;k=inf.w;if(a<0.||l>1.){gl_Position=vec4(9.);gl_PointSize=0.;return;}float dr=inf.w>0.?1.8:.35;vec3 p=position+vel*(1.-exp(-dr*a))/dr;p.y-=(inf.w>0.?-.35:1.)*G*a*a*(inf.w>0.?.12:.5);s=inf.x*37.+inf.z*91.+vel.x*13.;
+        float sz=inf.w>0.?inf.z*(.45+.9*sqrt(l)):inf.z*(1.-l*.6);vec4 mv=viewMatrix*vec4(p,1.);gl_Position=projectionMatrix*mv;gl_PointSize=clamp(sz*H/-mv.z,1.,700.);${add ? 'vec3 hot=mix(col,vec3(1.,.16,.03)*.7,l);c=vec4(hot*(1.-l)*(1.-l)*(inf.w>0.?.62:3.2),1.);' : 'c=vec4(col,(1.-l)*smoothstep(0.,.08,l)*.5);'}}`,
+      fragmentShader: `varying vec4 c;varying float s;varying float k;${NOISE}void main(){vec2 q=gl_PointCoord-.5;float r=length(q)*2.;if(r>1.)discard;float a=1.-r;if(k>0.){float n=fbm(vec3(q*3.2,s));a=smoothstep(.12,.75,a*(.45+1.2*n));}${add ? 'gl_FragColor=vec4(c.rgb*a,1.);' : 'gl_FragColor=vec4(c.rgb*(.6+.7*(.5-q.y)),c.a*a);'}}` })); this.m.frustumCulled = false; scene.add(this.m);
+  }
+  put(x, y, z, vx, vy, vz, life, size, soft, r, g, b) { const i = this.i = (this.i + 1) % this.n, A = this.a; A.position.setXYZ(i, x, y, z); A.vel.setXYZ(i, vx, vy, vz); A.inf.setXYZW(i, this.u.T.value, life, size, soft); A.col.setXYZ(i, r, g, b); this.d = 1; }
+  up() { if (this.d) { for (const k in this.a) this.a[k].needsUpdate = true; this.d = 0; } }
+  clear() { this.a.inf.array.fill(-99); this.d = 1; }
+}
+const smoke = new Puffs(phone ? 500 : 1100, false), fire = new Puffs(phone ? 3000 : 6000, true), rn = (a = 1) => (Math.random() * 2 - 1) * a;
+const dir3 = () => { const v = new THREE.Vector3().randomDirection(); return [v.x, v.y, v.z]; };
+function sparks(p, n, v, d = [0, 0, 0]) { for (let i = 0; i < n; i++) { const q = dir3(), s = v * (.2 + Math.random()); fire.put(p[0], p[1], p[2], q[0] * s + d[0] * v, q[1] * s + d[1] * v, q[2] * s + d[2] * v, .4 + Math.random() * 1.5, .035 + Math.random() * .05, 0, 1, .62, .25); } }
+function fireball(p, s) {
+  const g = ENV[cfg.env].ground, k = phone ? .6 : 1; sparks(p, 130 * s * k, 11 * Math.sqrt(s));
+  for (let i = 0; i < 34 * k; i++) { const q = dir3(), v = (1 + Math.random() * 5) * s; fire.put(p[0] + q[0] * .2, p[1] + q[1] * .2, p[2] + q[2] * .2, q[0] * v, q[1] * v, q[2] * v, .35 + Math.random() * .9, (.8 + Math.random() * 1.5) * s, 1, 1, .5, .14); }
+  for (let i = 0; i < (g ? 26 : 9) * k; i++) { const q = dir3(), v = (.8 + Math.random() * 3) * s, c = .05 + Math.random() * .12; smoke.put(p[0] + q[0] * .3, p[1] + q[1] * .3, p[2] + q[2] * .3, q[0] * v, q[1] * v, q[2] * v, (g ? 3 : 1.4) + Math.random() * 2.5, (1 + Math.random() * 2) * s, 1, c, c * .95, c * .9); }
+  const l = flashes[fi++ % 2]; l.position.set(...p); l.intensity = 190 * s; shake = Math.min(1, shake + .35 * s); sound('boom', s);
+}
+let shake = 0;
+function fx(t, p, v) {
+  if (t === 'boom') { fireball(p, v); slowmo(); }
+  else if (t === 'hit') { sparks(p, 70 * v, 8); for (let i = 0; i < 14; i++) smoke.put(p[0], p[1], p[2], rn(3), rn(3), rn(3), 1 + Math.random() * 1.6, .7 + Math.random(), 1, .3, .28, .26); shake = Math.min(1, shake + .4); sound('crash', v); slowmo(); }
+  else if (t === 'grind') sparks(p, Math.min(40, v), 6);
+  else if (t === 'dust') for (let i = 0; i < 5 * v; i++) smoke.put(p[0] + rn(.6), .15, p[2] + rn(.6), rn(4), Math.random() * 2, rn(4), 1.5 + Math.random() * 2.5, .9 + Math.random() * 1.6, 1, .5, .4, .3);
+  else if (t === 'ash') fire.put(p[0], p[1], p[2], rn(1), rn(1) + .4, rn(1), .8 + Math.random() * 1.6, .05, 0, 1, .6, .3);
+}
+// ---------- Sonido sintetizado ----------
+let AC, nb, hum; function audio() { if (!cfg.snd) return; if (!AC) { try { AC = new AudioContext(); nb = AC.createBuffer(1, AC.sampleRate * 3, AC.sampleRate); const d = nb.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; } catch { } } AC?.resume?.(); }
+let lastS = 0; function sound(k, s = 1) {
+  if (!AC || !cfg.snd || AC.currentTime - lastS < .05) return; const t = lastS = AC.currentTime, n = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain(), L = { boom: 2.6, crash: 1.1, shot: .35 }[k]; n.buffer = nb; n.playbackRate.value = .5 + Math.random() * .3 + (k === 'shot' ? .8 : 0); f.type = 'lowpass'; f.frequency.setValueAtTime({ boom: 900, crash: 3200, shot: 5000 }[k], t); f.frequency.exponentialRampToValueAtTime(k === 'boom' ? 45 : 200, t + L); g.gain.setValueAtTime(Math.min(.8, .4 * s + .15), t); g.gain.exponentialRampToValueAtTime(.001, t + L); n.connect(f).connect(g).connect(AC.destination); n.start(t, Math.random()); n.stop(t + L);
+}
+function laserHum(on) { if (on && AC && cfg.snd && !hum) { const o = AC.createOscillator(), g = AC.createGain(); o.type = 'sawtooth'; o.frequency.value = 96; g.gain.value = .035; o.connect(g).connect(AC.destination); o.start(); hum = o; } else if (!on && hum) { hum.stop(); hum = null; } }
+
+// ---------- Malla: una sola llamada de dibujo, cada fragmento lee su posición de una textura ----------
+let sim, mesh, tex, geoRange, built, posArr;
+const uTex = { value: null };
+const VH = `attribute vec3 aInf;attribute vec2 aUv;uniform sampler2D tS;varying vec3 vI;varying vec2 vU;varying float vH;varying float vSo;varying vec3 vP;
+vec3 qr(vec4 q,vec3 v){return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);}ivec2 tc(int k){int i=int(aInf.x+.5);return ivec2((i%256)*3+k,i/256);}`;
+const PV = 'vec4 t0=texelFetch(tS,tc(0),0),t1=texelFetch(tS,tc(1),0),t2=texelFetch(tS,tc(2),0);vec3 transformed=qr(t1,(position-t2.xyz)*t0.w+t2.xyz)+t0.xyz;vI=aInf;vU=aUv;vP=position;vSo=floor(t2.w/4.)/63.;vH=mod(t2.w,4.);';
+const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .5, metalness: .3 });
+mat.onBeforeCompile = s => {
+  s.uniforms.tS = uTex; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + VH).replace('#include <beginnormal_vertex>', 'vec3 objectNormal=qr(texelFetch(tS,tc(1),0),normal);').replace('#include <begin_vertex>', PV);
+  s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vI;varying vec2 vU;varying float vH;varying float vSo;varying vec3 vP;${NOISE}
+  float ln(float x,float w){float f=fwidth(x),d=abs(fract(x-.5)-.5);return (1.-smoothstep(w,w+f*1.3,d))*smoothstep(.5,.15,f);}`)
+    .replace('#include <color_fragment>', `#include <color_fragment>
+    float m=vI.y,rg=.5,mt=.3;
+    float gr=ns(vP*vec3(5.,5.,1.3))*.6+ns(vP*23.)*.4;
+    if(vI.z<.5){
+      if(m<.5){rg=.36;mt=.85;diffuseColor.rgb*=.8+.35*gr;}
+      else if(m<2.5||m>2.5&&m<3.5){vec2 g=vU/vec2(.785,1.15);float L=max(ln(g.x,.003)*.7,ln(g.y,.003));vec2 rv=abs(fract(g*vec2(16.,23.))-.5);float near_=step(abs(fract(g.x-.5)-.5),.034)+step(abs(fract(g.y-.5)-.5),.024);float rf=max(fwidth(g.x),fwidth(g.y))*18.;float ri=(1.-smoothstep(.13,.2,length(rv)))*min(1.,near_)*smoothstep(.6,.2,rf);
+        if(m>1.5&&m<2.5&&sin(atan(vP.y,vP.x)*2.+.8)>0.&&vP.z>0.&&vP.z<.96)diffuseColor.rgb=vec3(.012);
+        diffuseColor.rgb*=(.86+.2*gr)*(.965+.06*h3(vec3(floor(g),m)));diffuseColor.rgb*=1.-.42*L;diffuseColor.rgb*=1.-.4*ri;rg=.42+.2*gr;mt=.12;}
+      else if(m<4.5){float L=max(ln(vP.x*7.+vP.y*7.,.05),ln(vP.z*7.,.05));diffuseColor.rgb=mix(diffuseColor.rgb*(.8+.5*h3(floor(vP*7.))),vec3(.55),L*.6);rg=.16;mt=.55;}
+      else if(m<5.5){rg=.04;mt=.6;}
+      else{float c=ns(vP*14.);diffuseColor.rgb*=.6+.8*c;rg=.2+.25*c;mt=.95;}
+    }else if(vI.z<1.5){rg=.55;mt=.45;diffuseColor.rgb*=.75+.4*gr;}else{rg=.3;mt=.9;diffuseColor.rgb*=.7+.6*ns(vP*40.);}
+    float so=smoothstep(.0,.9,vSo*1.5*(.45+gr));diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.018,.016,.015),so*.92);rg=mix(rg,.92,so);mt*=1.-so*.7;`)
+    .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=rg;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor=mt;')
+    .replace('#include <emissivemap_fragment>', 'float he=vH*(vI.z>1.5?1.35:.8)*(.6+.8*gr);totalEmissiveRadiance+=vec3(1.,.22,.04)*smoothstep(.15,1.,he)*1.6+vec3(1.,.62,.2)*smoothstep(.8,2.4,he)*5.;');
+};
+const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }); depth.onBeforeCompile = s => { s.uniforms.tS = uTex; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + VH).replace('#include <begin_vertex>', PV); };
+
+function pose() { const h = Math.SQRT1_2, g = ENV[cfg.env].ground; if (cfg.veh === 'cohete') return g ? { qx: -h, qw: h, py: 5.75 } : { qx: -.2, qy: -.22, qz: .1, qw: .95 }; return g ? { py: cfg.veh === 'nave' ? 4.1 : 3, qy: .28, qw: .96 } : cfg.veh === 'nave' ? { qx: .06, qy: .3, qz: .1, qw: .94 } : { qx: .1, qy: .12, qz: -.3, qw: .93 }; }
+function normQ(p) { const q = { qx: 0, qy: 0, qz: 0, qw: 1, ...p }, l = Math.hypot(q.qx, q.qy, q.qz, q.qw); q.qx /= l; q.qy /= l; q.qz /= l; q.qw /= l; return q; }
+function build() {
+  built = buildVehicle(cfg.veh, cfg.n); if (mesh) { scene.remove(mesh); mesh.geometry.dispose(); tex.dispose(); }
+  sim = new Sim(built, fx); const g = new THREE.BufferGeometry(); posArr = new Float32Array(built.P);
+  g.setAttribute('position', new THREE.BufferAttribute(posArr, 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(built.N), 3)); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(built.C), 3)); g.setAttribute('aInf', new THREE.BufferAttribute(new Float32Array(built.A), 3)); g.setAttribute('aUv', new THREE.BufferAttribute(new Float32Array(built.UV), 2)); g.setIndex(new THREE.BufferAttribute(new Uint32Array(built.I), 1));
+  geoRange = new Int32Array(sim.n + 1).fill(-1); const I = g.index.array; for (let t = 0; t < I.length; t += 3) { const id = built.A[I[t] * 3]; if (geoRange[id] < 0) geoRange[id] = t; } geoRange[sim.n] = I.length;
+  tex = new THREE.DataTexture(sim.tex, sim.TW, sim.TH, THREE.RGBAFormat, THREE.FloatType); uTex.value = tex;
+  mesh = new THREE.Mesh(g, mat); mesh.customDepthMaterial = depth; mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; scene.add(mesh);
+  for (const k of ['P', 'N', 'C', 'UV']) built[k] = null; $('nP').textContent = sim.n.toLocaleString('es-ES');
+  $('parts').innerHTML = ''; partEl = sim.parts.map(p => { const d = document.createElement('div'), s = document.createElement('span'), v = document.createElement('span'), i = document.createElement('i'); s.textContent = p.name; d.append(s, v, i); $('parts').append(d); return [v, i]; });
+  reset();
+}
+let partEl = [], rec = [], recDt = .05, recT = 0, rew = null, paused = false, slowT = 0, shots = [], beamOn = null, followT = new THREE.Vector3(), used = false;
+function reset() {
+  const E = ENV[cfg.env], b = bake(cfg.env); scene.background = b.bg; scene.environment = b.env; scene.fog = E.ground ? new THREE.Fog(0xcdb8a2, 60, 260) : null; stars.visible = !E.ground; ground.visible = E.ground;
+  sun.color.set(E.ground ? 0xffe2bd : 0xfff6ea); sun.intensity = E.ground ? 3.4 : 4.2; renderer.toneMappingExposure = E.ground ? .82 : 1; mat.envMapIntensity = E.ground ? .9 : 1.9; bloom.threshold = E.ground ? 1.15 : .95; bloom.strength = E.ground ? .28 : .38;
+  const p = normQ(pose()), f = qrot(p, 0, 0, -1); E.flow = f; sim.fuel = cfg.fuel; sim.reset(p, E); smoke.clear(); fire.clear(); rec = []; recDt = .05; recT = 0; rew = null; slowT = 0; shots = []; shake = 0; laserHum(false);
+  for (const m of rocks) scene.remove(m); rocks = []; pylon.visible = E.ground && cfg.veh !== 'cohete';
+  if (pylon.visible) { let x = 0, z = 0, y = 99, n = 0; sim.anchor.forEach((a, i) => { if (a) { x += sim.w[i * 3]; z += sim.w[i * 3 + 2]; y = Math.min(y, sim.w[i * 3 + 1]); n++; } }); x = sim.main.px; z = sim.main.pz; y = 99; for (let i = 0; i < sim.n; i++) if (Math.hypot(sim.w[i * 3] - x, sim.w[i * 3 + 2] - z) < .7) y = Math.min(y, sim.w[i * 3 + 1]); sim.anchor.fill(0); for (let i = 0; i < sim.n; i++) if (Math.hypot(sim.w[i * 3] - x, sim.w[i * 3 + 2] - z) < .8 && sim.w[i * 3 + 1] < y + .7) sim.anchor[i] = 1; pylon.scale.y = y + .05; pylon.position.set(x, (y + .05) / 2, z); }
+  if (paused) pause(); snap(); ui();
+}
+// ---------- Grabación y rebobinado ----------
+function snap() { if (rec.length >= (phone ? 110 : 180)) { rec = rec.filter((_, i) => i % 2 === 0); recDt *= 2; } rec.push(sim.tex.slice()); }
+function rewind() { if (rew || rec.length < 3) return reset(); laserHum(false); beamOn = null; rec.push(sim.tex.slice()); rew = { t: rec.length - 1, v: Math.max(rec.length / 2.6, 12) }; smoke.clear(); fire.clear(); for (const m of rocks) m.visible = false; if (paused) pause(); }
+function stepRew(dt) {
+  rew.t -= dt * rew.v; if (rew.t <= 0) return reset(); const i = Math.floor(rew.t), f = rew.t - i, A = rec[i], B = rec[Math.min(i + 1, rec.length - 1)], T = sim.tex, c = sim.c;
+  for (let s = 0; s < sim.n; s++) { // interpola el centro de cada pieza, no el origen
+    const a = s * 12, Q = k => ({ qx: k[a + 4], qy: k[a + 5], qz: k[a + 6], qw: k[a + 7] }), qa = Q(A), qb = Q(B), x = c[s * 3], y = c[s * 3 + 1], z = c[s * 3 + 2], d = qa.qx * qb.qx + qa.qy * qb.qy + qa.qz * qb.qz + qa.qw * qb.qw < 0 ? -1 : 1;
+    const q = { qx: qa.qx + (qb.qx * d - qa.qx) * f, qy: qa.qy + (qb.qy * d - qa.qy) * f, qz: qa.qz + (qb.qz * d - qa.qz) * f, qw: qa.qw + (qb.qw * d - qa.qw) * f }, l = 1 / Math.hypot(q.qx, q.qy, q.qz, q.qw); q.qx *= l; q.qy *= l; q.qz *= l; q.qw *= l;
+    const oa = qrot(qa, x, y, z), ob = qrot(qb, x, y, z), o = qrot(q, x, y, z); for (let k = 0; k < 3; k++) { const pa = A[a + k] + oa[k], pb = B[a + k] + ob[k]; T[a + k] = pa + (pb - pa) * f - o[k]; } T[a + 3] = A[a + 3] + (B[a + 3] - A[a + 3]) * f; T[a + 4] = q.qx; T[a + 5] = q.qy; T[a + 6] = q.qz; T[a + 7] = q.qw; T[a + 11] = A[a + 11];
+  }
+}
+function slowmo() { if (cfg.slow) slowT = Math.max(slowT, .9); }
+
+// ---------- Cámara ----------
+const orb = { a: .75, e: .22, r: 17, ta: .75, te: .22, tr: 17 };
+function fit() { const w = innerWidth, h = innerHeight; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); composer.setPixelRatio(dpr); composer.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); smoke.u.H.value = fire.u.H.value = h * dpr / (2 * Math.tan(cam.fov * Math.PI / 360)); }
+function frameCam() { const p = innerWidth / innerHeight, wide = cfg.veh === 'cohete' && ENV[cfg.env].ground; orb.tr = orb.r = wide ? Math.max(25, 15 / p) : Math.min(36, Math.max(15.5, 15.5 / Math.min(1.35, p) * 1.1)); orb.ta = orb.a = cfg.veh === 'caza' ? .95 : 1.2; orb.te = orb.e = ENV[cfg.env].ground ? .13 : .26; followT.set(0, ENV[cfg.env].ground ? (wide ? 5.4 : 3.6) : 0, 0); }
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: phone ? 2 : 4 })), bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), .5, .5, 1);
+composer.addPass(new RenderPass(scene, cam)); composer.addPass(bloom); composer.addPass(new OutputPass());
+
+// ---------- Puntería ----------
+const rc = new THREE.Raycaster();
+function aim(x, y) {
+  rc.setFromCamera(new THREE.Vector2(x / innerWidth * 2 - 1, 1 - y / innerHeight * 2), cam); const O = rc.ray.origin, D = rc.ray.direction, o = [O.x, O.y, O.z], d = [D.x, D.y, D.z], I = mesh.geometry.index.array; let best = 1e9, id = -1;
+  for (const b of sim.bodies) {
+    const rx = b.px - o[0], ry = b.py - o[1], rz = b.pz - o[2], s = rx * d[0] + ry * d[1] + rz * d[2]; if (rx * rx + ry * ry + rz * rz - s * s > b.rad * b.rad) continue;
+    const l = qinv(b, -rx, -ry, -rz), p = [l[0] + b.cx, l[1] + b.cy, l[2] + b.cz], v = qinv(b, ...d);
+    for (const i of b.sh) {
+      const x = sim.c[i * 3] - p[0], y = sim.c[i * 3 + 1] - p[1], z = sim.c[i * 3 + 2] - p[2], t = x * v[0] + y * v[1] + z * v[2]; if (t < 0 || t - sim.r[i] > best || x * x + y * y + z * z - t * t > sim.r[i] ** 2 * 1.02 || sim.scale[i] < .2) continue;
+      for (let k = geoRange[i]; k < geoRange[i + 1]; k += 3) { const A = I[k] * 3, B = I[k + 1] * 3, C = I[k + 2] * 3, P = posArr, e1x = P[B] - P[A], e1y = P[B + 1] - P[A + 1], e1z = P[B + 2] - P[A + 2], e2x = P[C] - P[A], e2y = P[C + 1] - P[A + 1], e2z = P[C + 2] - P[A + 2], hx = v[1] * e2z - v[2] * e2y, hy = v[2] * e2x - v[0] * e2z, hz = v[0] * e2y - v[1] * e2x, det = e1x * hx + e1y * hy + e1z * hz; if (Math.abs(det) < 1e-9) continue; const sx = p[0] - P[A], sy = p[1] - P[A + 1], sz = p[2] - P[A + 2], u = (sx * hx + sy * hy + sz * hz) / det; if (u < 0 || u > 1) continue; const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x, w = (v[0] * qx + v[1] * qy + v[2] * qz) / det; if (w < 0 || u + w > 1) continue; const T = (e2x * qx + e2y * qy + e2z * qz) / det; if (T > 0 && T < best) { best = T; id = i; } }
+    }
+  }
+  return id < 0 ? null : { p: [o[0] + d[0] * best, o[1] + d[1] * best, o[2] + d[2] * best], d, id };
+}
+// ---------- Armas ----------
+const IC = { misil: 'M4 20l4-1 10-10c2-2 2-5 2-5s-3 0-5 2L5 16zM14 6l4 4M5 16l-1 4', canon: 'M2 12h13M15 8l6 4-6 4zM4 7h5M4 17h5', laser: 'M3 21L14 10M14 10l1-6M14 10l6-1M14 10l5 5M14 10L9 5', roca: 'M8 4l7-1 5 6-1 8-7 4-7-4-2-7zM9 10l3 2M14 14l2-1', calor: 'M12 3c1 4 5 6 5 11a5 5 0 01-10 0c0-2 1-3 2-4 0 2 1 3 2 3 1-3-1-6 1-10z', caida: 'M12 3v13M7 11l5 5 5-5M4 21h16', disolver: 'M4 12h.1M8 8h.1M8 15h.1M12 11h.1M12 5h.1M12 18h.1M16 8h.1M16 14h.1M20 11h.1' };
+const TOOLS = [['misil', 'Misil', 'explota justo bajo la superficie'], ['canon', 'Cañón', 'atraviesa de lado a lado'], ['laser', 'Láser', 'mantén y arrastra sobre ella para cortar'], ['roca', 'Roca', 'un asteroide impacta donde toques'], ['calor', 'Calor', 'simula la reentrada; toca para encender o apagar el calor'], ['disolver', 'Disolver', 'se deshace desde donde toques']];
+const tools = () => ENV[cfg.env].ground ? TOOLS.map(t => t[0] === 'calor' ? ['caida', 'Caída', 'toca para estrellarla contra el suelo'] : t) : TOOLS;
+const power = () => +$('rE').value / 100, misGeo = new THREE.CylinderGeometry(.05, .07, .7, 10).rotateX(Math.PI / 2), misMat = new THREE.MeshStandardMaterial({ color: 0xeeeeee, emissive: 0xff6a20, emissiveIntensity: .6 });
+let rocks = []; const rockGeo = (() => { const g = new THREE.IcosahedronGeometry(1, 4), p = g.attributes.position, v = new THREE.Vector3(); for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).normalize(); const k = 1 + .16 * Math.sin(v.x * 4 + 1) * Math.cos(v.y * 3.3) + .09 * Math.sin(v.z * 8 + v.x * 5) + .04 * Math.sin(v.y * 19 + v.z * 13); p.setXYZ(i, v.x * k, v.y * k, v.z * k); } g.computeVertexNormals(); return g; })(), rockMat = new THREE.MeshStandardMaterial({ color: 0x5d5248, roughness: .95, flatShading: true });
+function fire1(h) {
+  const E = power(), t = cfg.tool; if (rew) return; if (!used) { used = true; $('hint').style.opacity = 0; }
+  if (t === 'calor') { sim.entry = sim.entry ? 0 : E * 1.1; say(sim.entry ? 'Reentrada en marcha. Toca otra vez para pararla.' : 'Reentrada detenida.'); return; }
+  if (t === 'caida') { reset(); pylon.visible = false; const b = sim.main; b.held = false; b.py += 7; b.vy = -6 - E * 9; b.vz = cfg.veh === 'cohete' ? 1.5 : 6; b.wx = cfg.veh === 'cohete' ? .25 : .5; b.wz = .25; sim.sync(); return; }
+  if (!h) return;
+  if (t === 'misil') { const s = cam.position.clone().add(new THREE.Vector3(1.6, -1.4, 0).applyQuaternion(cam.quaternion)), m = new THREE.Mesh(misGeo, misMat); m.position.copy(s); m.lookAt(...h.p); scene.add(m); const b = sim.bodies[sim.body[h.id]], l = qinv(b, h.p[0] - b.px, h.p[1] - b.py, h.p[2] - b.pz); shots.push({ m, s, h, t: 0, E, off: l, id: h.id, com: [b.cx, b.cy, b.cz] }); sound('shot'); }
+  if (t === 'canon') { const o = cam.position, n = 60, L = Math.hypot(h.p[0] - o.x, h.p[1] - o.y, h.p[2] - o.z); for (let i = 0; i < n; i++) { const k = L * .35 + i / n * L * 1.3; fire.put(o.x + h.d[0] * k, o.y + h.d[1] * k, o.z + h.d[2] * k, rn(.2), rn(.2), rn(.2), .35 + Math.random() * .3, .09, 0, .6, .8, 1); } sparks(h.p, 60 * E, 8, h.d.map(v => -v * .5)); sparks(h.p, 90 * E, 9, h.d.map(v => v * 1.4)); sound('crash', .8); sim.pierce(h.p, h.d, .16 + .12 * E, 1.1 * E); const l = flashes[fi++ % 2]; l.position.set(...h.p); l.intensity = 90; shake = .35; slowmo(); }
+  if (t === 'roca') { const r = .45 + .5 * E, sd = new THREE.Vector3(-1, .35, -.25).applyQuaternion(cam.quaternion).normalize(); if (ENV[cfg.env].ground) sd.y = Math.abs(sd.y) + .25; const p = [0, 1, 2].map(k => h.p[k] + sd.getComponent(k) * 15), v = [0, 1, 2].map(k => -sd.getComponent(k) * 13); if (ENV[cfg.env].ground) v[1] += 7 * 15 / 13 / 2; sim.rock(p, v, r); const m = new THREE.Mesh(rockGeo, rockMat); m.scale.setScalar(r); m.castShadow = m.receiveShadow = true; m.userData = sim.rocks[sim.rocks.length - 1]; scene.add(m); rocks.push(m); }
+  if (t === 'disolver') sim.startWave(h.p, 1.2 + E * 2.2);
+}
+const lineG = new THREE.CylinderGeometry(.022, .022, 1, 6).rotateX(Math.PI / 2).translate(0, 0, .5), beam = new THREE.Mesh(lineG, new THREE.MeshBasicMaterial({ color: new THREE.Color(9, 1.2, .5), fog: false })); beam.visible = false; scene.add(beam);
+// ---------- Entrada ----------
+const P = new Map(); let pinch = 0, moved = 0, cv = $('gl');
+cv.addEventListener('pointerdown', e => { audio(); try { cv.setPointerCapture(e.pointerId); } catch { } P.set(e.pointerId, [e.clientX, e.clientY]); moved = P.size > 1 ? 99 : 0; pinch = 0; if (P.size === 1 && cfg.tool === 'laser' && !rew && !paused && aim(e.clientX, e.clientY)) { beamOn = [e.clientX, e.clientY]; laserHum(true); used = true; $('hint').style.opacity = 0; } else { beamOn = null; laserHum(false); } });
+cv.addEventListener('pointermove', e => {
+  const q = P.get(e.pointerId); if (!q) return; const dx = e.clientX - q[0], dy = e.clientY - q[1]; q[0] = e.clientX; q[1] = e.clientY; moved += Math.abs(dx) + Math.abs(dy); if (beamOn) { beamOn = [e.clientX, e.clientY]; return; }
+  if (P.size === 1) { if (moved > 7) { orb.ta -= dx * .006; orb.te = Math.max(ENV[cfg.env].ground ? .03 : -1.4, Math.min(1.4, orb.te + dy * .005)); } }
+  else { const [a, b] = [...P.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) orb.tr = Math.max(4, Math.min(45, orb.tr * pinch / d)); pinch = d; }
+});
+const up = e => { if (!P.delete(e.pointerId)) return; if (beamOn) { beamOn = null; laserHum(false); } else if (moved <= 7 && !P.size && e.type === 'pointerup' && cfg.tool !== 'laser') { if (paused) pause(); fire1(aim(e.clientX, e.clientY)); } pinch = 0; };
+cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+cv.addEventListener('wheel', e => { e.preventDefault(); orb.tr = Math.max(4, Math.min(45, orb.tr * Math.exp(e.deltaY * .001))); }, { passive: false });
+addEventListener('keydown', e => { if ($('dlg').open || e.target.matches('input')) return; const n = +e.key; if (n >= 1 && n <= 6) pick(tools()[n - 1][0]); else if (e.key === ' ' && !e.target.matches('button')) { e.preventDefault(); pause(); } else if (e.key === 'r') reset(); else if (e.key === 'b') rewind(); });
+// ---------- Interfaz ----------
+const TS = [.05, .1, .25, .5, 1, 2], TL = ['1/20', '1/10', '1/4', '1/2', 'real', '×2'];
+let sayT = 0; function say(t) { $('hint').textContent = t; $('hint').style.opacity = 1; clearTimeout(sayT); sayT = setTimeout(() => { if (used) $('hint').style.opacity = 0; }, 3200); }
+function pick(t) { if (sim) sim.entry = 0; cfg.tool = t; store.set(cfg); const q = tools().find(x => x[0] === t); say(q[1] + ': ' + q[2] + '.'); ui(); }
+function pause() { paused = !paused; $('bP').textContent = paused ? 'Seguir' : 'Pausa'; }
+const btn = (box, items, cur, f) => { box.innerHTML = ''; for (const [k, html] of items) { const b = document.createElement('button'); b.innerHTML = html; b.setAttribute('aria-pressed', k === cur); b.onclick = () => f(k); box.append(b); } };
+function busy(f) { $('load').style.display = 'grid'; $('load').style.background = 'rgba(7,9,13,.6)'; $('loadT').textContent = 'Ensamblando piezas…'; setTimeout(() => { f(); $('load').style.display = 'none'; }, 40); }
+function ui() {
+  btn($('veh'), Object.entries(VEH).map(([k, v]) => [k, v.name]), cfg.veh, k => { cfg.veh = k; store.set(cfg); busy(() => { build(); frameCam(); }); });
+  btn($('tools'), tools().map(t => [t[0], `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${IC[t[0]]}"/></svg>${t[1]}`]), cfg.tool, pick);
+  const O = [['Escenario', 'env', [['orbita', 'Órbita'], ['desierto', 'Campo de pruebas']]], ['Número de piezas (más piezas, más exigente)', 'n', [[1500, '1.500'], [4000, '4.000'], [6000, '6.000'], [10000, '10.000']]], ['Depósitos', 'fuel', [[true, 'Llenos, explotan'], [false, 'Vacíos']]], ['Cámara lenta al impactar', 'slow', [[true, 'Sí'], [false, 'No']]], ['Sonido', 'snd', [[true, 'Sí'], [false, 'No']]]];
+  $('opts').innerHTML = ''; for (const [l, k, it] of O) { const d = document.createElement('div'); d.className = 'opt'; d.innerHTML = `<span>${l}</span><div class="seg" role="group" aria-label="${l}"></div>`; btn(d.lastChild, it, cfg[k], v => { cfg[k] = v; if (k === 'snd') audio(); if (k === 'env' && (cfg.tool === 'calor' || cfg.tool === 'caida')) cfg.tool = v === 'desierto' ? 'caida' : 'calor'; store.set(cfg); if (k === 'n') busy(build); else if (k === 'env') { busy(() => { reset(); frameCam(); }); } else { if (k === 'fuel') sim.fuel = v; ui(); } }); $('opts').append(d); }
+  if (innerWidth < 900) { const b = document.createElement('button'); b.style.cssText = 'width:100%;border:1px solid var(--line);margin-bottom:8px'; b.textContent = $('parts').classList.contains('on') ? 'Ocultar estado de componentes' : 'Ver estado de componentes'; b.onclick = () => { $('parts').classList.toggle('on'); ui(); $('dlg').close(); }; $('opts').append(b); }
+}
+$('bP').onclick = pause; $('bR').onclick = () => { audio(); rewind(); }; $('bN').onclick = () => reset(); $('bA').onclick = () => $('dlg').showModal(); $('bC').onclick = () => $('dlg').close(); $('dlg').addEventListener('click', e => { if (e.target === $('dlg')) $('dlg').close(); });
+const lab = () => { $('oE').textContent = $('rE').value + ' %'; $('oT').textContent = TL[+$('rT').value]; if (sim?.entry) sim.entry = power() * 1.1; }; $('rE').oninput = $('rT').oninput = lab;
+function stats() {
+  if (rew) return; $('nF').textContent = (sim.bodies.length - 1).toLocaleString('es-ES'); $('nI').textContent = Math.round(100 - sim.broken / sim.nb * 100) + ' %';
+  partEl.forEach(([v, i], k) => { const p = Math.max(0, Math.round(100 - sim.pBrk[k] / Math.max(1, sim.pTot[k]) * 100)); if (v.dataset.p == p) return; v.dataset.p = p; v.textContent = p + ' %'; i.style.setProperty('--p', p + '%'); i.style.setProperty('--c', p > 80 ? '#fff' : p > 35 ? '#ffb14a' : '#ff5a1f'); });
+}
+// ---------- Bucle ----------
+let last = 0, fr = 0, slow = 0, idle = 0;
+function advance(real) {
+  let k = TS[+$('rT').value]; if (slowT > 0 && k > .2) { slowT -= real; k *= slowT > .25 ? .18 : .18 + .82 * (1 - Math.max(0, slowT) / .25); } let dt = paused ? 0 : real * k;
+  if (rew) { stepRew(real); tex.needsUpdate = true; return 0; }
+  for (let i = shots.length - 1; i >= 0; i--) { const s = shots[i]; s.t += dt * 2.6; const b = sim.bodies[sim.body[s.id]], o = qrot(b, s.off[0] + s.com[0] - b.cx, s.off[1] + s.com[1] - b.cy, s.off[2] + s.com[2] - b.cz), T = [b.px + o[0], b.py + o[1], b.pz + o[2]], t = Math.min(1, s.t * s.t * .6 + s.t * .4); s.m.position.set(s.s.x + (T[0] - s.s.x) * t, s.s.y + (T[1] - s.s.y) * t, s.s.z + (T[2] - s.s.z) * t); if (dt) { const q = s.m.position; fire.put(q.x, q.y, q.z, rn(.3), rn(.3), rn(.3), .35, .4, 1, 1, .55, .2); if (sim.env.ground) smoke.put(q.x, q.y, q.z, rn(.2), rn(.2), rn(.2), 1.1, .3, 1, .5, .5, .5); } if (s.t >= 1) { scene.remove(s.m); shots.splice(i, 1); const p = T.map((v, k) => v + s.h.d[k] * .22); fireball(p, .55 + .55 * s.E); sim.blast(p, .45 + .5 * s.E, 1.7 * s.E); slowmo(); } }
+  let left = dt; while (left > 1e-6) { const h = Math.min(left, 1 / 50); sim.step(h); left -= h; recT += h; if (recT >= recDt) { recT = 0; if (sim.broken || sim.entry || sim.rocks.length || !sim.main.held && sim.env.ground) snap(); } }
+  beam.visible = false; if (beamOn && dt) { const h = aim(...beamOn); if (h) { sim.beam(h.p, h.d, Math.max(dt, real * .4), power()); const s = new THREE.Vector3(.9, -.9, -.5).applyQuaternion(cam.quaternion).add(cam.position); beam.position.copy(s); beam.lookAt(...h.p); beam.scale.z = s.distanceTo(new THREE.Vector3(...h.p)); beam.visible = true; sparks(h.p, 4, 4, h.d.map(v => -v * .4)); fire.put(...h.p, 0, 0, 0, .08, .6, 1, 1, .6, .3); } }
+  if (dt && (sim.entry || sim.broken)) { // estelas de las piezas al rojo
+    const f = sim.env.flow, e = sim.entry, n = phone ? 24 : 50; for (let j = 0; j < n; j++) { const i = Math.random() * sim.n | 0; if (sim.heat[i] < .7 || sim.scale[i] < .5) continue; const s = e ? 12 * e : 0; fire.put(sim.w[i * 3], sim.w[i * 3 + 1], sim.w[i * 3 + 2], f[0] * s + rn(.4), f[1] * s + rn(.4), f[2] * s + rn(.4), e ? .55 : .4, e ? .6 : .28, 1, e ? .45 : 1, e ? .17 : .45, e ? .05 : .12); }
+  }
+  tex.needsUpdate = true; return dt;
+}
+function frame(now) {
+  requestAnimationFrame(frame); const real = Math.min(.05, (now - last) / 1000 || 0); last = now; const dt = advance(real);
+  smoke.u.T.value += dt; fire.u.T.value += dt; smoke.u.G.value = fire.u.G.value = ENV[cfg.env].ground ? 7 : 0; smoke.up(); fire.up(); for (const l of flashes) l.intensity *= Math.exp(-real * 7);
+  for (const m of rocks) { const a = m.userData; m.position.set(...a.p); m.rotation.set(a.life * a.ax, a.life * a.ay, 0); if (a.life > 13.9) m.visible = false; }
+  const M = sim.main, g = ENV[cfg.env].ground; if (sim.broken > sim.nb * .02 || g && !M.held) { const t = new THREE.Vector3(M.px, g ? Math.max(1.2, M.py * .8) : M.py, M.pz); if (t.length() < 26 && M.sh.length > sim.n * .15) followT.lerp(t, 1 - Math.exp(-real * 1.2)); }
+  if (!used && !P.size && !calm) orb.ta += real * .05; const s = 1 - Math.exp(-real * 12); orb.a += (orb.ta - orb.a) * s; orb.e += (orb.te - orb.e) * s; orb.r += (orb.tr - orb.r) * s; shake *= Math.exp(-real * 4);
+  const lift = innerWidth < 900 ? (cfg.env === 'orbita' ? .07 : .05) * orb.r : .035 * orb.r, q = calm ? 0 : shake * .22; cam.position.set(followT.x + Math.sin(orb.a) * Math.cos(orb.e) * orb.r + rn(q), Math.max(g ? .4 : -99, followT.y + Math.sin(orb.e) * orb.r + rn(q)), followT.z + Math.cos(orb.a) * Math.cos(orb.e) * orb.r + rn(q)); cam.lookAt(followT.x, followT.y - lift, followT.z);
+  const S = bake(cfg.env).S; sun.target.position.copy(followT); sun.position.copy(S).multiplyScalar(32).add(followT);
+  composer.render(); if (++fr % 8 === 0) stats();
+  if (real > .034) slow++; else slow = Math.max(0, slow - .5); if (slow > 40 && dpr > .8) { dpr *= .82; slow = 0; fit(); }
+}
+addEventListener('resize', fit);
+setTimeout(() => { $('loadT').textContent = 'Ensamblando piezas…'; setTimeout(() => { fit(); build(); frameCam(); lab(); $('hint').textContent = cfg.tool === 'misil' ? 'Toca la aeronave para lanzar un misil. Arrastra para girar.' : 'Toca la aeronave para atacar. Arrastra para girar.'; $('load').style.display = 'none'; $('load').style.background = ''; requestAnimationFrame(frame); }, 30); }, 30);
+
+
+</script>
+</body>
+</html>

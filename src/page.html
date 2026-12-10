@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Punto de ruptura</title>
+<meta name="claude:search" content="Simulador 3D de destrucción en el navegador. Eliges una nave espacial, un cohete o un caza, hechos de miles de piezas unidas entre sí, y los rompes con misiles, cañón, láser, asteroides, reentrada o caída. Cámara lenta, rebobinado y estado de cada componente. Juego de físicas tipo sandbox con Three.js.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=B612:wght@400;700&display=swap">
+<style>
+/* VOICE juego, banco de ensayos destructivos
+   IDEA la cámara de alta velocidad de un campo de pruebas aeroespacial
+   PICTURE la aeronave en 3D a pantalla completa, rompiéndose pieza a pieza
+   COLOUR negro de cabina, blanco instrumento, naranja internacional
+   TYPE B612, la letra de las pantallas de cabina de Airbus
+   LAYOUT escena a sangre; aeronave arriba, mandos abajo, componentes a la izquierda en pantallas anchas */
+:root{color-scheme:dark;--ink:#f3f5f7;--dim:#b3bac3;--or:#ff5a1f;--glass:rgba(12,14,18,.74);--line:rgba(255,255,255,.16)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#07090d;color:var(--ink);font:15px/1.35 B612,Verdana,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;min-height:44px;cursor:pointer;border-radius:8px;padding:0 10px}
+button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.ui{position:fixed;inset:0;pointer-events:none;display:flex;flex-direction:column;justify-content:space-between;gap:8px;padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
+.ui>*>*{pointer-events:auto}
+.box{background:var(--glass);border:1px solid var(--line);border-radius:12px}
+.top{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:start}
+h1{font-size:17px;margin:0;line-height:1.1;padding:4px 2px;text-shadow:0 1px 6px #000}
+.veh{display:flex;padding:3px}
+.veh button{min-height:38px;padding:0 12px;color:var(--dim)}
+.veh [aria-pressed=true]{background:var(--ink);color:#101318;font-weight:700}
+.nums{display:flex;gap:16px;margin:2px;text-shadow:0 1px 5px #000;font-size:13px;color:#dfe4ea}
+.nums b{display:block;font-size:20px;line-height:1.15;color:#fff;font-variant-numeric:tabular-nums}
+.parts{position:fixed;left:max(14px,env(safe-area-inset-left));top:128px;width:212px;padding:10px 12px;display:none;font-size:13px;max-height:calc(100% - 350px);overflow:auto}
+.parts.on{display:block;z-index:2}
+.parts div{display:grid;grid-template-columns:1fr auto;gap:1px 8px;padding:3px 0}
+.parts i{grid-column:1/3;height:3px;background:rgba(255,255,255,.16);border-radius:2px;overflow:hidden}
+.parts i::after{content:"";display:block;height:100%;width:var(--p);background:var(--c,#fff)}
+.hint{align-self:center;margin-top:auto;pointer-events:none!important;padding:7px 14px;font-size:14px;text-align:center;transition:opacity .4s;text-wrap:balance}
+.dock{width:min(720px,100%);align-self:center;padding:8px;display:grid;gap:6px}
+.tools{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
+.tools button{display:grid;justify-items:center;align-content:center;gap:3px;min-height:58px;padding:4px 0;font-size:13px;letter-spacing:-.02em;color:var(--dim)}
+.tools svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.tools [aria-pressed=true]{background:var(--or);color:#140500;font-weight:700}
+.sl{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:0 6px}
+.sl label{display:grid;grid-template-columns:1fr auto;font-size:13px;color:var(--dim)}
+.sl output{color:#fff;font-variant-numeric:tabular-nums}
+input[type=range]{grid-column:1/3;-webkit-appearance:none;appearance:none;width:100%;height:32px;margin:0;background:none;touch-action:none}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:rgba(255,255,255,.3)}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:rgba(255,255,255,.3)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-9px;border-radius:50%;background:#fff;border:0}
+input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;background:#fff;border:0}
+.acts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.acts button{border:1px solid var(--line);font-size:14px;padding:0 4px}
+.acts button:active,.tools button:active{transform:translateY(1px)}
+@media(hover:hover){.acts button:hover,.tools button:not([aria-pressed=true]):hover,.veh button:not([aria-pressed=true]):hover{background:rgba(255,255,255,.12);color:#fff}}
+dialog{border:1px solid var(--line);border-radius:14px;background:#14171d;color:var(--ink);width:min(430px,calc(100% - 24px));padding:18px;max-height:88%}
+dialog::backdrop{background:rgba(0,0,0,.55)}
+dialog h2{font-size:20px;margin:0 0 10px}
+.opt{display:grid;gap:6px;margin:14px 0}
+.opt>span{font-size:14px;color:var(--dim)}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;padding:3px}
+.seg button{flex:1;padding:0 4px;font-size:14px}
+.seg [aria-pressed=true]{background:var(--ink);color:#101318;font-weight:700}
+.close{width:100%;background:var(--or);color:#140500;font-weight:700}
+#load{position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#07090d;gap:6px;padding:24px;z-index:5}
+#load b{font-size:30px;line-height:1.05}
+@media(max-width:560px){.top{grid-template-columns:1fr}.veh{order:-1}.veh button{flex:1}h1{display:none}.nums b{font-size:18px}}
+@media(min-width:900px){.ui{padding:18px}h1{font-size:26px}.parts{display:block;top:128px;left:18px;max-height:calc(100% - 146px)}.parts.off{display:none}.nums b{font-size:26px}.nums{font-size:14px;gap:24px}}
+@media(max-height:560px){.sl label{grid-template-columns:auto auto 1fr;align-items:center;gap:8px}input[type=range]{grid-column:auto}.tools button{min-height:46px}.tools svg{width:18px;height:18px}.parts{max-height:calc(100% - 250px)}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.nums b,.nums span{white-space:nowrap}
+.id{justify-self:start;padding:6px 12px}
+@media(max-width:560px){.tools button{font-size:12px}.acts button{font-size:13px}.id{padding:5px 10px}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<canvas id="gl" aria-label="Escena 3D: toca la aeronave para atacarla, arrastra para girar la cámara"></canvas>
+<div class="ui">
+  <div class="top">
+    <div class="box id"><h1>Punto de ruptura</h1><div class="nums"><span><b id="nP">–</b>piezas</span><span><b id="nF">0</b>trozos sueltos</span><span><b id="nI">100 %</b>integridad</span></div></div>
+    <div class="box veh" id="veh"></div>
+  </div>
+  <div class="box hint" id="hint">Toca la nave para disparar. Arrastra para girar.</div>
+  <div class="box dock">
+    <div class="tools" id="tools"></div>
+    <div class="sl">
+      <label>Potencia <output id="oE"></output><input id="rE" type="range" min="20" max="200" value="90" step="5"></label>
+      <label>Tiempo <output id="oT"></output><input id="rT" type="range" min="0" max="5" value="4" step="1"></label>
+    </div>
+    <div class="acts"><button id="bP">Pausa</button><button id="bR">Rebobinar</button><button id="bN">Reiniciar</button><button id="bA">Ajustes</button></div>
+  </div>
+</div>
+<aside class="box parts" id="parts" aria-label="Estado de los componentes"></aside>
+<dialog id="dlg"><h2>Ajustes</h2><div id="opts"></div><button class="close" id="bC">Listo</button></dialog>
+<div id="load"><b>Punto de ruptura</b><span id="loadT">Cargando el motor 3D…</span></div>
+<script>
+window.addEventListener('error', e => { const t = document.getElementById('loadT'); if (t) t.textContent = 'No se ha podido iniciar el motor 3D. Recarga la página o prueba con otro navegador.'; }, true);
+</script>
+<script type="module">
+/*JS*/
+</script>
+</body>
+</html>
