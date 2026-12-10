@@ -78,7 +78,7 @@ export class Sim {
       this.cap(b);
     }
   }
-  cap(b) { const w = Math.hypot(b.wx, b.wy, b.wz), M = b.sh.length > 60 ? 2.5 : 14; if (w > M) { const k = M / w; b.wx *= k; b.wy *= k; b.wz *= k; } const v = Math.hypot(b.vx, b.vy, b.vz); if (v > 34) { const k = 34 / v; b.vx *= k; b.vy *= k; b.vz *= k; } }
+  cap(b) { const w = Math.hypot(b.wx, b.wy, b.wz), M = b.sh.length > 60 ? 2.5 : 14; if (w > M) { const k = M / w; b.wx *= k; b.wy *= k; b.wz *= k; } const v = Math.hypot(b.vx, b.vy, b.vz); const V = b.pilot ? 95 : 34; if (v > V) { const k = V / v; b.vx *= k; b.vy *= k; b.vz *= k; } }
   crack(p, R0, count, prob) { // grietas: planos irregulares que cortan enlaces y dan trozos grandes
     const { w, ba, bb } = this;
     for (let q = 0; q < count; q++) {
@@ -107,13 +107,33 @@ export class Sim {
     if (n) { this.split(); this.push((i, b) => b.sh.length < 5 && this.heat[i] > 1.1 && Math.abs(w[i * 3] - p[0]) < .5 && Math.abs(w[i * 3 + 1] - p[1]) < .5 ? [RS() * .5 - d[0] * .6, RS() * .5 - d[1] * .6, RS() * .5 - d[2] * .6] : 0); }
     return n;
   }
-  rock(p, v, r) { this.rocks.push({ p, v, r, life: 0, ax: RS(), ay: RS(), hit: 0 }); }
+  // Obstáculo fijo (roca del desierto o asteroide): rebota a los cuerpos y los daña según la velocidad del choque
+  obstacle(a) {
+    const w = this.w;
+    for (const B of this.bodies) {
+      if (B.sh.length < 8 || Math.hypot(B.px - a.p[0], B.py - a.p[1], B.pz - a.p[2]) > B.rad + a.r * 1.4 + .5) continue;
+      const rv = Math.hypot(B.vx, B.vy, B.vz), dmg = Math.max(0, rv - 3) * .1; let c = null, n = 0;
+      for (const i of B.sh) {
+        const d = Math.hypot(w[i * 3] - a.p[0], w[i * 3 + 1] - a.p[1], w[i * 3 + 2] - a.p[2]) - this.r[i] * .4; if (d > a.r) continue;
+        c = [w[i * 3], w[i * 3 + 1], w[i * 3 + 2]]; n++; if (dmg) { this.each(i, k => this.hurt(k, Math.min(2.6, dmg * (.5 + R())))); this.soot[i] = Math.min(1, this.soot[i] + .15); this.heat[i] = Math.max(this.heat[i], Math.min(1.2, dmg * .4 * R())); }
+      }
+      if (!c) continue;
+      const x = B.px - a.p[0], y = B.py - a.p[1], z = B.pz - a.p[2], l = Math.hypot(x, y, z) || 1, vn = (B.vx * x + B.vy * y + B.vz * z) / l;
+      if (vn < 0) { B.vx -= x / l * vn * 1.35; B.vy -= y / l * vn * 1.35; B.vz -= z / l * vn * 1.35; B.wx += RS() * .4; B.wz += RS() * .4; this.cap(B); }
+      B.sleep = 0;
+      if (rv > 6 && !a.hit) { a.hit = 1; this.crack(c, Math.min(4, 1 + rv * .06), 3, .8); this.fx('hit', c, Math.min(2, rv * .05)); }
+      else if (n && rv > 3) this.fx('grind', c, n);
+    }
+    if (a.hit && R() < .02) a.hit = 0;
+  }
+  rock(p, v, r, fixed = false) { const a = { p, v, r, life: 0, ax: RS(), ay: RS(), hit: 0, fixed }; this.rocks.push(a); return a; }
   step(dt) {
     this.t += dt; const { w, env } = this;
     for (let i = this.timers.length - 1; i >= 0; i--) { const T = this.timers[i]; if (this.t < T.t) continue; this.timers.splice(i, 1); this.detonate(T.p); }
     // Fatiga: los enlaces dañados acaban cediendo
     for (let i = this.weak.length - 1; i >= 0; i--) { const k = this.weak[i]; if (this.bh[k] <= 0 || R() < dt * .5) { if (this.bh[k] > 0 && R() < .45) this.snap(k); this.weak[i] = this.weak[this.weak.length - 1]; this.weak.pop(); } }
     for (const a of this.rocks) {
+      if (a.fixed) { this.obstacle(a); continue; }
       a.life += dt; a.p[0] += a.v[0] * dt; a.p[1] += a.v[1] * dt; a.p[2] += a.v[2] * dt; let n = 0, c = null; const hit = new Set(), sp = Math.hypot(...a.v);
       for (let i = 0; i < this.n; i++) { const d = Math.hypot(w[i * 3] - a.p[0], w[i * 3 + 1] - a.p[1], w[i * 3 + 2] - a.p[2]) - this.r[i] * .4; if (d > a.r * 1.5) continue; const in_ = d < a.r; if (in_) { hit.add(i); c = [w[i * 3], w[i * 3 + 1], w[i * 3 + 2]]; } this.each(i, k => { if (this.hurt(k, in_ ? 2.5 : sp * dt * .55 * R())) n++; }); if (in_) { this.heat[i] = Math.max(this.heat[i], .5 * R()); this.soot[i] = Math.min(1, this.soot[i] + .1); } }
       if (hit.size) {
@@ -123,9 +143,10 @@ export class Sim {
       }
       if (env.ground && a.p[1] < a.r * .8) { if (a.v[1] < -3) this.fx('dust', [a.p[0], .1, a.p[2]], a.r * 3); a.p[1] = a.r * .8; a.v[1] = Math.abs(a.v[1]) * .2; a.v[0] *= 1 - dt * 2; a.v[2] *= 1 - dt * 2; } else if (env.ground) a.v[1] -= 7 * dt;
     }
-    this.rocks = this.rocks.filter(a => a.life < 14);
+    this.rocks = this.rocks.filter(a => a.fixed || a.life < 14);
     if (this.entry > 0) this.reentry(dt);
     if (this.wave) this.dissolve(dt);
+    if (this.ctrl) this.ctrl(dt);
     this.split(); const g = env.ground && (this.bodies.length > 0), I = this.entry, fl = env.flow;
     for (const b of this.bodies) {
       const n = b.sh.length;
@@ -151,7 +172,8 @@ export class Sim {
       const t = Math.hypot(vx, vz), jf = Math.min(.55 * j, t / inv), fx = t ? -vx / t * jf : 0, fz = t ? -vz / t * jf : 0;
       b.vx += fx / b.m; b.vy += j / b.m; b.vz += fz / b.m; this.spin(b, ry * fz - rz * j, rz * fx - rx * fz, rx * j - ry * fx);
     }
-    if (pen > 0) { b.py += pen * .6; const e = Math.hypot(b.vx, b.vy, b.vz) + Math.hypot(b.wx, b.wy, b.wz) * .3; const k = 1 - Math.min(.5, dt * 5); b.wx *= k; b.wy *= k; b.wz *= k; b.sleep = e < .45 ? b.sleep + 1 : 0; this.cap(b); }
+    if (pen > 0) { b.py += pen > .4 ? pen : pen * .6; if (pen > .4 && b.vy < 0) b.vy *= .25; const e = Math.hypot(b.vx, b.vy, b.vz) + Math.hypot(b.wx, b.wy, b.wz) * .3; const k = 1 - Math.min(.5, dt * 5); b.wx *= k; b.wy *= k; b.wz *= k; b.sleep = e < .45 ? b.sleep + 1 : 0; this.cap(b); }
+    if (hits && at && big < -11 && n > 30 && this.t - (this.lastB || -9) > .25) { this.lastB = this.t; const k = Math.min(1, (-big - 11) / 25); at[1] = .6; this.blast(at, 1 + 2.2 * k, .8 + 2.6 * k, { heat: .9, v: 2.5, cracks: 3 + 5 * k | 0 }); this.fx('hit', at, 1 + k); }
     if (hits && at) { if (big < -4 && this.t - (this.lastC || -9) > .3) { this.lastC = this.t; this.crack(at, 3.2, 3, .8); this.fx('hit', at, 1.2); } this.fx('dust', at, Math.min(3, hits * .3)); }
   }
   reentry(dt) {

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Punto de ruptura</title>
-<meta name="claude:search" content="Simulador 3D de destrucción en el navegador. Eliges una nave espacial, un cohete o un caza, hechos de miles de piezas unidas entre sí, y los rompes con misiles, cañón, láser, asteroides, reentrada o caída. Cámara lenta, rebobinado y estado de cada componente. Juego de físicas tipo sandbox con Three.js.">
+<meta name="claude:search" content="Simulador 3D de destrucción y vuelo en el navegador. Eliges una nave espacial, un cohete o un caza, hechos de miles de piezas unidas entre sí, y los rompes con misiles, cañón, láser, asteroides, reentrada o caída, o los pilotas con joystick y acelerador entre rocas y asteroides. Cámara lenta, rebobinado, separación de etapas y estado de cada componente. Juego de físicas tipo sandbox con Three.js.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=B612:wght@400;700&display=swap">
 <style>
@@ -50,7 +50,22 @@ input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;ba
 input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:rgba(255,255,255,.3)}
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-9px;border-radius:50%;background:#fff;border:0}
 input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;background:#fff;border:0}
-.acts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.acts{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
+.seg.mode{display:flex;padding:3px;border:1px solid var(--line);border-radius:10px}
+.mode button{flex:1;min-height:36px;color:var(--dim)}
+.mode [aria-pressed=true]{background:var(--ink);color:#101318;font-weight:700}
+.fly{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:2px 4px}
+.fly[hidden],[hidden]{display:none!important}
+.stickw{display:grid;justify-items:center;gap:4px;font-size:12px;color:var(--dim)}
+.stick{width:124px;height:124px;border-radius:50%;border:1px solid var(--line);background:radial-gradient(circle,rgba(255,255,255,.1) 0 30%,rgba(255,255,255,.04) 31% 100%);display:grid;place-items:center;touch-action:none;cursor:grab}
+.stick i{width:52px;height:52px;border-radius:50%;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.5);pointer-events:none}
+.thr{width:58px;height:124px;border-radius:14px;border:1px solid var(--line);background:rgba(255,255,255,.06);position:relative;overflow:hidden;touch-action:none;cursor:ns-resize}
+.thr i{position:absolute;left:0;right:0;bottom:0;height:0;background:linear-gradient(var(--or),#ffb14a);pointer-events:none}
+.hud{display:grid;gap:8px;justify-items:stretch}
+.hn{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;text-align:center;font-size:12px;color:var(--dim)}
+.hn b{display:block;font-size:20px;color:#fff;font-variant-numeric:tabular-nums;white-space:nowrap}
+.stage{background:var(--or);color:#140500;font-weight:700;font-size:14px}
+@media(max-width:420px){.stick{width:108px;height:108px}.thr{width:50px;height:108px}.hn{grid-template-columns:1fr;gap:2px}.hn b{font-size:17px}.fly{gap:6px}}
 .acts button{border:1px solid var(--line);font-size:14px;padding:0 4px}
 .acts button:active,.tools button:active{transform:translateY(1px)}
 @media(hover:hover){.acts button:hover,.tools button:not([aria-pressed=true]):hover,.veh button:not([aria-pressed=true]):hover{background:rgba(255,255,255,.12);color:#fff}}
@@ -84,8 +99,14 @@ dialog h2{font-size:20px;margin:0 0 10px}
   </div>
   <div class="box hint" id="hint">Toca la nave para disparar. Arrastra para girar.</div>
   <div class="box dock">
+    <div class="seg mode" id="mode" role="group" aria-label="Modo"></div>
     <div class="tools" id="tools"></div>
-    <div class="sl">
+    <div class="fly" id="fly" hidden>
+      <div class="stickw"><div class="stick" id="stick" aria-label="Joystick de dirección"><i id="knob"></i></div><span id="lS">Morro y alabeo</span></div>
+      <div class="hud"><div class="hn"><span><b id="hV">0</b>km/h</span><span><b id="hA">0 m</b>altura</span><span><b id="hT">0 %</b>empuje</span></div><button id="bS" class="stage" hidden>Separar aceleradores</button></div>
+      <div class="stickw"><div class="thr" id="thr" tabindex="0" role="slider" aria-label="Empuje"><i id="thrF"></i></div><span>Empuje</span></div>
+    </div>
+    <div class="sl" id="sl">
       <label>Potencia <output id="oE"></output><input id="rE" type="range" min="20" max="200" value="90" step="5"></label>
       <label>Tiempo <output id="oT"></output><input id="rT" type="range" min="0" max="5" value="4" step="1"></label>
     </div>
@@ -449,7 +470,7 @@ function buildVehicle(k, target) { // dos pasadas para acercarse al número de p
 }
 return { buildVehicle, VEH };
 })();
-const { Sim, qrot, qinv } = (() => {
+const { Sim, qrot, qinv, Pilot, SPEC } = (() => {
 // ---------- Simulación: sólidos rígidos formados por fragmentos con enlaces que se rompen ----------
 const R = Math.random, RS = () => Math.random() * 2 - 1;
 const qrot = (b, x, y, z) => {
@@ -530,7 +551,7 @@ class Sim {
       this.cap(b);
     }
   }
-  cap(b) { const w = Math.hypot(b.wx, b.wy, b.wz), M = b.sh.length > 60 ? 2.5 : 14; if (w > M) { const k = M / w; b.wx *= k; b.wy *= k; b.wz *= k; } const v = Math.hypot(b.vx, b.vy, b.vz); if (v > 34) { const k = 34 / v; b.vx *= k; b.vy *= k; b.vz *= k; } }
+  cap(b) { const w = Math.hypot(b.wx, b.wy, b.wz), M = b.sh.length > 60 ? 2.5 : 14; if (w > M) { const k = M / w; b.wx *= k; b.wy *= k; b.wz *= k; } const v = Math.hypot(b.vx, b.vy, b.vz); const V = b.pilot ? 95 : 34; if (v > V) { const k = V / v; b.vx *= k; b.vy *= k; b.vz *= k; } }
   crack(p, R0, count, prob) { // grietas: planos irregulares que cortan enlaces y dan trozos grandes
     const { w, ba, bb } = this;
     for (let q = 0; q < count; q++) {
@@ -559,13 +580,33 @@ class Sim {
     if (n) { this.split(); this.push((i, b) => b.sh.length < 5 && this.heat[i] > 1.1 && Math.abs(w[i * 3] - p[0]) < .5 && Math.abs(w[i * 3 + 1] - p[1]) < .5 ? [RS() * .5 - d[0] * .6, RS() * .5 - d[1] * .6, RS() * .5 - d[2] * .6] : 0); }
     return n;
   }
-  rock(p, v, r) { this.rocks.push({ p, v, r, life: 0, ax: RS(), ay: RS(), hit: 0 }); }
+  // Obstáculo fijo (roca del desierto o asteroide): rebota a los cuerpos y los daña según la velocidad del choque
+  obstacle(a) {
+    const w = this.w;
+    for (const B of this.bodies) {
+      if (B.sh.length < 8 || Math.hypot(B.px - a.p[0], B.py - a.p[1], B.pz - a.p[2]) > B.rad + a.r * 1.4 + .5) continue;
+      const rv = Math.hypot(B.vx, B.vy, B.vz), dmg = Math.max(0, rv - 3) * .1; let c = null, n = 0;
+      for (const i of B.sh) {
+        const d = Math.hypot(w[i * 3] - a.p[0], w[i * 3 + 1] - a.p[1], w[i * 3 + 2] - a.p[2]) - this.r[i] * .4; if (d > a.r) continue;
+        c = [w[i * 3], w[i * 3 + 1], w[i * 3 + 2]]; n++; if (dmg) { this.each(i, k => this.hurt(k, Math.min(2.6, dmg * (.5 + R())))); this.soot[i] = Math.min(1, this.soot[i] + .15); this.heat[i] = Math.max(this.heat[i], Math.min(1.2, dmg * .4 * R())); }
+      }
+      if (!c) continue;
+      const x = B.px - a.p[0], y = B.py - a.p[1], z = B.pz - a.p[2], l = Math.hypot(x, y, z) || 1, vn = (B.vx * x + B.vy * y + B.vz * z) / l;
+      if (vn < 0) { B.vx -= x / l * vn * 1.35; B.vy -= y / l * vn * 1.35; B.vz -= z / l * vn * 1.35; B.wx += RS() * .4; B.wz += RS() * .4; this.cap(B); }
+      B.sleep = 0;
+      if (rv > 6 && !a.hit) { a.hit = 1; this.crack(c, Math.min(4, 1 + rv * .06), 3, .8); this.fx('hit', c, Math.min(2, rv * .05)); }
+      else if (n && rv > 3) this.fx('grind', c, n);
+    }
+    if (a.hit && R() < .02) a.hit = 0;
+  }
+  rock(p, v, r, fixed = false) { const a = { p, v, r, life: 0, ax: RS(), ay: RS(), hit: 0, fixed }; this.rocks.push(a); return a; }
   step(dt) {
     this.t += dt; const { w, env } = this;
     for (let i = this.timers.length - 1; i >= 0; i--) { const T = this.timers[i]; if (this.t < T.t) continue; this.timers.splice(i, 1); this.detonate(T.p); }
     // Fatiga: los enlaces dañados acaban cediendo
     for (let i = this.weak.length - 1; i >= 0; i--) { const k = this.weak[i]; if (this.bh[k] <= 0 || R() < dt * .5) { if (this.bh[k] > 0 && R() < .45) this.snap(k); this.weak[i] = this.weak[this.weak.length - 1]; this.weak.pop(); } }
     for (const a of this.rocks) {
+      if (a.fixed) { this.obstacle(a); continue; }
       a.life += dt; a.p[0] += a.v[0] * dt; a.p[1] += a.v[1] * dt; a.p[2] += a.v[2] * dt; let n = 0, c = null; const hit = new Set(), sp = Math.hypot(...a.v);
       for (let i = 0; i < this.n; i++) { const d = Math.hypot(w[i * 3] - a.p[0], w[i * 3 + 1] - a.p[1], w[i * 3 + 2] - a.p[2]) - this.r[i] * .4; if (d > a.r * 1.5) continue; const in_ = d < a.r; if (in_) { hit.add(i); c = [w[i * 3], w[i * 3 + 1], w[i * 3 + 2]]; } this.each(i, k => { if (this.hurt(k, in_ ? 2.5 : sp * dt * .55 * R())) n++; }); if (in_) { this.heat[i] = Math.max(this.heat[i], .5 * R()); this.soot[i] = Math.min(1, this.soot[i] + .1); } }
       if (hit.size) {
@@ -575,9 +616,10 @@ class Sim {
       }
       if (env.ground && a.p[1] < a.r * .8) { if (a.v[1] < -3) this.fx('dust', [a.p[0], .1, a.p[2]], a.r * 3); a.p[1] = a.r * .8; a.v[1] = Math.abs(a.v[1]) * .2; a.v[0] *= 1 - dt * 2; a.v[2] *= 1 - dt * 2; } else if (env.ground) a.v[1] -= 7 * dt;
     }
-    this.rocks = this.rocks.filter(a => a.life < 14);
+    this.rocks = this.rocks.filter(a => a.fixed || a.life < 14);
     if (this.entry > 0) this.reentry(dt);
     if (this.wave) this.dissolve(dt);
+    if (this.ctrl) this.ctrl(dt);
     this.split(); const g = env.ground && (this.bodies.length > 0), I = this.entry, fl = env.flow;
     for (const b of this.bodies) {
       const n = b.sh.length;
@@ -603,7 +645,8 @@ class Sim {
       const t = Math.hypot(vx, vz), jf = Math.min(.55 * j, t / inv), fx = t ? -vx / t * jf : 0, fz = t ? -vz / t * jf : 0;
       b.vx += fx / b.m; b.vy += j / b.m; b.vz += fz / b.m; this.spin(b, ry * fz - rz * j, rz * fx - rx * fz, rx * j - ry * fx);
     }
-    if (pen > 0) { b.py += pen * .6; const e = Math.hypot(b.vx, b.vy, b.vz) + Math.hypot(b.wx, b.wy, b.wz) * .3; const k = 1 - Math.min(.5, dt * 5); b.wx *= k; b.wy *= k; b.wz *= k; b.sleep = e < .45 ? b.sleep + 1 : 0; this.cap(b); }
+    if (pen > 0) { b.py += pen > .4 ? pen : pen * .6; if (pen > .4 && b.vy < 0) b.vy *= .25; const e = Math.hypot(b.vx, b.vy, b.vz) + Math.hypot(b.wx, b.wy, b.wz) * .3; const k = 1 - Math.min(.5, dt * 5); b.wx *= k; b.wy *= k; b.wz *= k; b.sleep = e < .45 ? b.sleep + 1 : 0; this.cap(b); }
+    if (hits && at && big < -11 && n > 30 && this.t - (this.lastB || -9) > .25) { this.lastB = this.t; const k = Math.min(1, (-big - 11) / 25); at[1] = .6; this.blast(at, 1 + 2.2 * k, .8 + 2.6 * k, { heat: .9, v: 2.5, cracks: 3 + 5 * k | 0 }); this.fx('hit', at, 1 + k); }
     if (hits && at) { if (big < -4 && this.t - (this.lastC || -9) > .3) { this.lastC = this.t; this.crack(at, 3.2, 3, .8); this.fx('hit', at, 1.2); } this.fx('dust', at, Math.min(3, hits * .3)); }
   }
   reentry(dt) {
@@ -641,8 +684,86 @@ class Sim {
     }
   }
 }
-return { Sim, qrot, qinv };
+// ---------- Pilotaje: empuje, sustentación y mandos que dependen de las piezas que siguen unidas ----------
+
+const RNG = (n, r, z, a0 = 0) => [...Array(n)].map((_, i) => [Math.cos(a0 + i / n * Math.PI * 2) * r, Math.sin(a0 + i / n * Math.PI * 2) * r, z]);
+const SPEC = {
+  caza: {
+    seat: ['Cabina', [0, .18, 2]], model: 'aero', A: 15, rate: [1.25, .4, 2.3], stick: 'roll', cam: 'chase', dist: 15,
+    eng: [['Motor izquierdo', 1], ['Motor derecho', 1]], wings: ['Ala izquierda', 'Ala derecha'],
+    ctl: ['Ala izquierda', 'Ala derecha', 'Deriva izq.', 'Deriva der.', 'Canard izq.', 'Canard der.'],
+    noz: [['Motor izquierdo', [-.36, -.02, -5.05], .42], ['Motor derecho', [.36, -.02, -5.05], .42]],
+  },
+  nave: {
+    seat: ['Puente de mando', [0, -.15, 5]], model: 'hover', A: 9, rate: [.75, .6, .9], stick: 'roll', cam: 'chase', dist: 17,
+    eng: [['Toberas', 1]], ctl: ['Toberas', 'Reactor'],
+    noz: RNG(4, .55, -5.7, Math.PI / 4).map(p => ['Toberas', p, .5]),
+  },
+  cohete: {
+    seat: ['Satélite', [0, 0, 5.05]], model: 'rocket', A: 17, rate: [.5, .5, .8], stick: 'yaw', cam: 'orbit', dist: 30,
+    eng: [['Motores', 1], ['Acelerador izq.', .7], ['Acelerador der.', .7], ['Motor de vacío', .55]],
+    ctl: ['Motores', 'Acelerador izq.', 'Acelerador der.', 'Motor de vacío'],
+    noz: [...RNG(8, .55, -5.5).map(p => ['Motores', p, .22]), ['Motores', [0, 0, -5.5], .22], ['Acelerador izq.', [-1.22, 0, -5.35], .38], ['Acelerador der.', [1.22, 0, -5.35], .38], ['Motor de vacío', [0, 0, 1.25], .45]],
+    stages: ['Separar aceleradores', 'Separar primera etapa', 'Abrir cofia'],
+  },
+};
+class Pilot {
+  constructor(sim, spec) {
+    this.sim = sim; this.spec = spec; const names = sim.parts.map(p => p.name), P = n => names.indexOf(n);
+    const near = (p, q) => { let best = 1e9, id = 0; for (let i = 0; i < sim.n; i++) { if (sim.part[i] !== p) continue; const d = Math.hypot(sim.c[i * 3] - q[0], sim.c[i * 3 + 1] - q[1], sim.c[i * 3 + 2] - q[2]); if (d < best) { best = d; id = i; } } return id; };
+    this.P = P; this.seat = near(P(spec.seat[0]), spec.seat[1]);
+    this.tot = new Int32Array(names.length); for (let i = 0; i < sim.n; i++) this.tot[sim.part[i]]++; this.cnt = new Int32Array(names.length);
+    this.eng = spec.eng.map(([n, w]) => [P(n), w]); this.ctl = spec.ctl.map(P); this.wings = (spec.wings || []).map(P);
+    this.noz = spec.noz.map(([n, p, s]) => ({ i: near(P(n), p), p, s }));
+    const b = sim.bodies[sim.body[this.seat]]; this.Fs = this.eng.reduce((a, e) => a + e[1], 0); this.F0 = spec.A * b.m / this.Fs; this.n0 = b.sh.length;
+    this.thr = 0; this.stage = 0; this.b = b; this.F = 1; this.alive = true; this.speed = 0;
+  }
+  step(dt, inp) {
+    const s = this.sim, sp = this.spec, b = s.bodies[s.body[this.seat]]; if (!b) return;
+    if (b !== this.b) { this.b.pilot = false; this.b = b; } b.pilot = true;
+    const c = this.cnt; c.fill(0); for (const i of b.sh) c[s.part[i]]++;
+    const fr = p => c[p] / Math.max(1, this.tot[p]);
+    this.alive = b.sh.length >= Math.min(60, this.n0 * .03);
+    let F = 0; if (this.alive) for (const [p, w] of this.eng) { const f = fr(p); if (f > .3) F += w * f; }
+    let au = 0; for (const p of this.ctl) au += fr(p); au = .25 + .75 * au / this.ctl.length; this.F = F / this.Fs;
+    const G = s.env.ground ? 7 : 0, a = this.thr * F * this.F0 / b.m;
+    if (b.held) { if (a > G * 1.03) b.held = false; else { b.wx = b.wy = b.wz = 0; this.speed = 0; return; } }
+    if (this.alive && (this.thr > 0 || inp.p || inp.r || inp.y || sp.model === 'hover')) b.sleep = 0;
+    const v = qinv(b, b.vx, b.vy, b.vz); v[2] += a * dt;
+    if (!G) { const d = Math.exp(-dt * .45); v[0] *= d; v[1] *= d; if (this.thr < .02) v[2] *= Math.exp(-dt * .3); }
+    else if (sp.model === 'aero') { // sustentación proporcional al cuadrado de la velocidad; por debajo de ~25 m/s entra en pérdida
+      const vf = Math.max(0, v[2]), wf = this.wings.reduce((x, p) => x + fr(p), 0) / this.wings.length, k = Math.min(1, vf / 22) * wf;
+      v[0] *= Math.exp(-dt * 2.2 * k); v[1] *= Math.exp(-dt * 3 * k); v[1] += Math.min(G * 1.3, vf * vf * .0115) * wf * dt; v[2] -= .0036 * v[2] * Math.abs(v[2]) * dt;
+    } else if (sp.model === 'hover') { v[0] *= Math.exp(-dt * 1.1); v[1] *= Math.exp(-dt * .5); v[2] -= v[2] * .22 * dt; }
+    else { const k = Math.min(1, Math.hypot(...v) / 30) * .12; v[0] *= Math.exp(-dt * k); v[1] *= Math.exp(-dt * k); v[2] -= .0004 * v[2] * Math.abs(v[2]) * dt; }
+    const W = qrot(b, ...v); b.vx = W[0]; b.vy = W[1]; b.vz = W[2];
+    if (sp.model === 'hover' && G && this.alive) { const h = Math.min(1, this.F / .7); b.vy += G * h * dt; b.vy *= Math.exp(-dt * .9); }
+    const w = qinv(b, b.wx, b.wy, b.wz);
+    if (this.alive) {
+      const R = sp.rate, t = [-inp.p * R[0], -inp.y * R[1], inp.r * R[2]], k = Math.min(1, dt * 3.5 * au);
+      for (let i = 0; i < 3; i++) w[i] += (t[i] - w[i]) * k;
+      if (this.wings.length === 2 && G) w[2] += (fr(this.wings[0]) - fr(this.wings[1])) * Math.max(0, v[2]) * .05 * dt; // un ala perdida hace alabear
+    }
+    const Wv = qrot(b, ...w); b.wx = Wv[0]; b.wy = Wv[1]; b.wz = Wv[2]; s.cap(b); this.speed = Math.hypot(b.vx, b.vy, b.vz);
+  }
+  // Separación de etapas del cohete: corta los enlaces de una frontera y empuja lo que se suelta
+  separate() {
+    const s = this.sim, sp = this.spec; if (!sp.stages || this.stage >= sp.stages.length || !this.alive) return null;
+    const k = this.stage++, P = this.P, L = P('Acelerador izq.'), Rr = P('Acelerador der.'), C = P('Cofia'), V = P('Motor de vacío');
+    const sel = [i => s.part[i] === L || s.part[i] === Rr, i => s.c[i * 3 + 2] < 2.1 && s.part[i] !== V, i => s.part[i] === C && s.S[i].flat][k];
+    const b = this.b; for (let q = 0; q < s.nb; q++) if (s.bh[q] > 0 && sel(s.ba[q]) !== sel(s.bb[q])) s.snap(q);
+    s.split(); const me = s.bodies[s.body[this.seat]], at = qrot(b, 0, 0, [-1, 2.1, 4.5][k]);
+    for (const B of s.bodies) {
+      if (B === me || B.sh.length < 3 || !sel(B.sh[0])) continue;
+      const o = Math.hypot(B.cx, B.cy) || 1, d = k === 1 ? [0, 0, -2.2] : [B.cx / o * 2.4, B.cy / o * 2.4, k === 2 ? .6 : -.5], W = qrot(b, ...d);
+      B.vx += W[0]; B.vy += W[1]; B.vz += W[2]; const sp2 = k === 1 ? .15 : .6, Q = qrot(b, -B.cy / o * sp2, B.cx / o * sp2, 0); B.wx += Q[0]; B.wy += Q[1]; B.wz += Q[2]; B.sleep = 0;
+    }
+    return [b.px + at[0], b.py + at[1], b.pz + at[2]];
+  }
+}
+return { Sim, qrot, qinv, Pilot, SPEC };
 })();
+
 
 
 
@@ -653,7 +774,7 @@ return { Sim, qrot, qinv };
 // ---------- Escena ----------
 const $ = id => document.getElementById(id), phone = Math.min(innerWidth, innerHeight) < 600, calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 const store = { get() { try { return JSON.parse(localStorage.getItem('ruptura') || '{}'); } catch { return {}; } }, set(v) { try { localStorage.setItem('ruptura', JSON.stringify(v)); } catch { } } };
-const cfg = { veh: 'nave', tool: 'misil', n: phone ? 4000 : 6000, env: 'orbita', slow: true, fuel: true, snd: true, ...store.get() };
+const cfg = { veh: 'nave', tool: 'misil', mode: 'destruir', n: phone ? 4000 : 6000, env: 'orbita', slow: true, fuel: true, snd: true, ...store.get() };
 const renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: false, powerPreference: 'high-performance' });
 let dpr = Math.min(devicePixelRatio || 1, phone ? 2 : 1.75);
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -690,10 +811,10 @@ function bake(k) {
 // Suelo del campo de pruebas
 const ground = new THREE.Group(); {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .97, metalness: 0, envMapIntensity: .55 });
-  m.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=(modelMatrix*vec4(position,1.)).xyz;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vW;${NOISE}`).replace('#include <color_fragment>', `float r=length(vW.xz);vec3 sand=mix(vec3(.46,.33,.22),vec3(.64,.5,.36),fbm(vec3(vW.xz*.12,1.)))*(.82+.32*ns(vec3(vW.xz*3.,2.))*smoothstep(90.,10.,r));
+  m.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=(modelMatrix*vec4(position,1.)).xyz;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vW;${NOISE}`).replace('#include <color_fragment>', `float r=length(vW.xz);vec3 sand=(.9+.18*ns(vec3(vW.xz*.45,4.)))*mix(vec3(.46,.33,.22),vec3(.64,.5,.36),fbm(vec3(vW.xz*.12,1.)))*(.82+.32*ns(vec3(vW.xz*3.,2.))*smoothstep(90.,10.,length(vW-cameraPosition)));
     float g=fbm(vec3(vW.xz*.8,5.));vec3 con=vec3(.36,.355,.34)*(.72+.5*g);vec2 j=abs(fract(vW.xz/3.)-.5);con*=1.-.45*smoothstep(.492,.497,max(j.x,j.y));float ring=smoothstep(.12,.08,abs(r-8.2))+smoothstep(.1,.06,abs(r-4.2));con=mix(con,vec3(.75,.2,.05),ring*.75*smoothstep(.3,.6,g+.12));
     diffuseColor.rgb=mix(con,sand,smoothstep(12.6,13.4,r+g*1.2));`); };
-  const f = new THREE.Mesh(new THREE.CircleGeometry(260, 64).rotateX(-Math.PI / 2), m); f.receiveShadow = true; ground.add(f); scene.add(ground);
+  const f = new THREE.Mesh(new THREE.CircleGeometry(3000, 96).rotateX(-Math.PI / 2), m); f.receiveShadow = true; ground.add(f); scene.add(ground);
 }
 const pylon = new THREE.Mesh(new THREE.CylinderGeometry(.16, .34, 1, 12), new THREE.MeshStandardMaterial({ color: 0xd9480f, roughness: .6, metalness: .2 })); pylon.castShadow = pylon.receiveShadow = true; scene.add(pylon);
 
@@ -765,7 +886,7 @@ mat.onBeforeCompile = s => {
 };
 const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }); depth.onBeforeCompile = s => { s.uniforms.tS = uTex; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + VH).replace('#include <begin_vertex>', PV); };
 
-function pose() { const h = Math.SQRT1_2, g = ENV[cfg.env].ground; if (cfg.veh === 'cohete') return g ? { qx: -h, qw: h, py: 5.75 } : { qx: -.2, qy: -.22, qz: .1, qw: .95 }; return g ? { py: cfg.veh === 'nave' ? 4.1 : 3, qy: .28, qw: .96 } : cfg.veh === 'nave' ? { qx: .06, qy: .3, qz: .1, qw: .94 } : { qx: .1, qy: .12, qz: -.3, qw: .93 }; }
+function pose() { const h = Math.SQRT1_2, g = ENV[cfg.env].ground; if (cfg.mode === 'pilotar' && g && cfg.veh === 'caza') return { py: 45, qy: .28, qw: .96 }; if (cfg.veh === 'cohete') return g ? { qx: -h, qw: h, py: 5.75 } : { qx: -.2, qy: -.22, qz: .1, qw: .95 }; return g ? { py: cfg.veh === 'nave' ? 4.1 : 3, qy: .28, qw: .96 } : cfg.veh === 'nave' ? { qx: .06, qy: .3, qz: .1, qw: .94 } : { qx: .1, qy: .12, qz: -.3, qw: .93 }; }
 function normQ(p) { const q = { qx: 0, qy: 0, qz: 0, qw: 1, ...p }, l = Math.hypot(q.qx, q.qy, q.qz, q.qw); q.qx /= l; q.qy /= l; q.qz /= l; q.qw /= l; return q; }
 function build() {
   built = buildVehicle(cfg.veh, cfg.n); if (mesh) { scene.remove(mesh); mesh.geometry.dispose(); tex.dispose(); }
@@ -780,11 +901,12 @@ function build() {
 }
 let partEl = [], rec = [], recDt = .05, recT = 0, rew = null, paused = false, slowT = 0, shots = [], beamOn = null, followT = new THREE.Vector3(), used = false;
 function reset() {
-  const E = ENV[cfg.env], b = bake(cfg.env); scene.background = b.bg; scene.environment = b.env; scene.fog = E.ground ? new THREE.Fog(0xcdb8a2, 60, 260) : null; stars.visible = !E.ground; ground.visible = E.ground;
+  const E = ENV[cfg.env], b = bake(cfg.env); scene.background = b.bg; scene.environment = b.env; scene.fog = E.ground ? (cfg.mode === 'pilotar' ? new THREE.Fog(0xcdb8a2, 140, 1300) : new THREE.Fog(0xcdb8a2, 60, 260)) : null; stars.visible = !E.ground; ground.visible = E.ground;
   sun.color.set(E.ground ? 0xffe2bd : 0xfff6ea); sun.intensity = E.ground ? 3.4 : 4.2; renderer.toneMappingExposure = E.ground ? .82 : 1; mat.envMapIntensity = E.ground ? .9 : 1.9; bloom.threshold = E.ground ? 1.15 : .95; bloom.strength = E.ground ? .28 : .38;
   const p = normQ(pose()), f = qrot(p, 0, 0, -1); E.flow = f; sim.fuel = cfg.fuel; sim.reset(p, E); smoke.clear(); fire.clear(); rec = []; recDt = .05; recT = 0; rew = null; slowT = 0; shots = []; shake = 0; laserHum(false);
-  for (const m of rocks) scene.remove(m); rocks = []; pylon.visible = E.ground && cfg.veh !== 'cohete';
+  for (const m of rocks) scene.remove(m); rocks = []; pylon.visible = E.ground && cfg.veh !== 'cohete' && cfg.mode !== 'pilotar';
   if (pylon.visible) { let x = 0, z = 0, y = 99, n = 0; sim.anchor.forEach((a, i) => { if (a) { x += sim.w[i * 3]; z += sim.w[i * 3 + 2]; y = Math.min(y, sim.w[i * 3 + 1]); n++; } }); x = sim.main.px; z = sim.main.pz; y = 99; for (let i = 0; i < sim.n; i++) if (Math.hypot(sim.w[i * 3] - x, sim.w[i * 3 + 2] - z) < .7) y = Math.min(y, sim.w[i * 3 + 1]); sim.anchor.fill(0); for (let i = 0; i < sim.n; i++) if (Math.hypot(sim.w[i * 3] - x, sim.w[i * 3 + 2] - z) < .8 && sim.w[i * 3 + 1] < y + .7) sim.anchor[i] = 1; pylon.scale.y = y + .05; pylon.position.set(x, (y + .05) / 2, z); }
+  cfg.mode === 'pilotar' ? startPilot() : stopPilot();
   if (paused) pause(); snap(); ui();
 }
 // ---------- Grabación y rebobinado ----------
@@ -803,7 +925,7 @@ function slowmo() { if (cfg.slow) slowT = Math.max(slowT, .9); }
 // ---------- Cámara ----------
 const orb = { a: .75, e: .22, r: 17, ta: .75, te: .22, tr: 17 };
 function fit() { const w = innerWidth, h = innerHeight; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); composer.setPixelRatio(dpr); composer.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); smoke.u.H.value = fire.u.H.value = h * dpr / (2 * Math.tan(cam.fov * Math.PI / 360)); }
-function frameCam() { const p = innerWidth / innerHeight, wide = cfg.veh === 'cohete' && ENV[cfg.env].ground; orb.tr = orb.r = wide ? Math.max(25, 15 / p) : Math.min(36, Math.max(15.5, 15.5 / Math.min(1.35, p) * 1.1)); orb.ta = orb.a = cfg.veh === 'caza' ? .95 : 1.2; orb.te = orb.e = ENV[cfg.env].ground ? .13 : .26; followT.set(0, ENV[cfg.env].ground ? (wide ? 5.4 : 3.6) : 0, 0); }
+function frameCam() { if (cfg.mode === 'pilotar') { orb.tr = orb.r = cfg.veh === 'cohete' ? 30 : 17; orb.ta = orb.a = .6; orb.te = orb.e = .18; chase.a = chase.e = 0; return; } const p = innerWidth / innerHeight, wide = cfg.veh === 'cohete' && ENV[cfg.env].ground; orb.tr = orb.r = wide ? Math.max(25, 15 / p) : Math.min(36, Math.max(15.5, 15.5 / Math.min(1.35, p) * 1.1)); orb.ta = orb.a = cfg.veh === 'caza' ? .95 : 1.2; orb.te = orb.e = ENV[cfg.env].ground ? .13 : .26; followT.set(0, ENV[cfg.env].ground ? (wide ? 5.4 : 3.6) : 0, 0); }
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: phone ? 2 : 4 })), bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), .5, .5, 1);
 composer.addPass(new RenderPass(scene, cam)); composer.addPass(bloom); composer.addPass(new OutputPass());
 
@@ -840,16 +962,89 @@ function fire1(h) {
 const lineG = new THREE.CylinderGeometry(.022, .022, 1, 6).rotateX(Math.PI / 2).translate(0, 0, .5), beam = new THREE.Mesh(lineG, new THREE.MeshBasicMaterial({ color: new THREE.Color(9, 1.2, .5), fog: false })); beam.visible = false; scene.add(beam);
 // ---------- Entrada ----------
 const P = new Map(); let pinch = 0, moved = 0, cv = $('gl');
-cv.addEventListener('pointerdown', e => { audio(); try { cv.setPointerCapture(e.pointerId); } catch { } P.set(e.pointerId, [e.clientX, e.clientY]); moved = P.size > 1 ? 99 : 0; pinch = 0; if (P.size === 1 && cfg.tool === 'laser' && !rew && !paused && aim(e.clientX, e.clientY)) { beamOn = [e.clientX, e.clientY]; laserHum(true); used = true; $('hint').style.opacity = 0; } else { beamOn = null; laserHum(false); } });
+cv.addEventListener('pointerdown', e => { audio(); try { cv.setPointerCapture(e.pointerId); } catch { } P.set(e.pointerId, [e.clientX, e.clientY]); moved = P.size > 1 ? 99 : 0; pinch = 0; if (P.size === 1 && !pilot && cfg.tool === 'laser' && !rew && !paused && aim(e.clientX, e.clientY)) { beamOn = [e.clientX, e.clientY]; laserHum(true); used = true; $('hint').style.opacity = 0; } else { beamOn = null; laserHum(false); } });
 cv.addEventListener('pointermove', e => {
   const q = P.get(e.pointerId); if (!q) return; const dx = e.clientX - q[0], dy = e.clientY - q[1]; q[0] = e.clientX; q[1] = e.clientY; moved += Math.abs(dx) + Math.abs(dy); if (beamOn) { beamOn = [e.clientX, e.clientY]; return; }
-  if (P.size === 1) { if (moved > 7) { orb.ta -= dx * .006; orb.te = Math.max(ENV[cfg.env].ground ? .03 : -1.4, Math.min(1.4, orb.te + dy * .005)); } }
+  if (P.size === 1) { if (moved > 7 && chaseOn()) { chase.a -= dx * .006; chase.e = Math.max(-.8, Math.min(.8, chase.e + dy * .004)); } else if (moved > 7) { orb.ta -= dx * .006; orb.te = Math.max(ENV[cfg.env].ground ? .03 : -1.4, Math.min(1.4, orb.te + dy * .005)); } }
   else { const [a, b] = [...P.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) orb.tr = Math.max(4, Math.min(45, orb.tr * pinch / d)); pinch = d; }
 });
-const up = e => { if (!P.delete(e.pointerId)) return; if (beamOn) { beamOn = null; laserHum(false); } else if (moved <= 7 && !P.size && e.type === 'pointerup' && cfg.tool !== 'laser') { if (paused) pause(); fire1(aim(e.clientX, e.clientY)); } pinch = 0; };
+const up = e => { if (!P.delete(e.pointerId)) return; if (beamOn) { beamOn = null; laserHum(false); } else if (moved <= 7 && !P.size && e.type === 'pointerup' && cfg.tool !== 'laser' && !pilot) { if (paused) pause(); fire1(aim(e.clientX, e.clientY)); } pinch = 0; };
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
 cv.addEventListener('wheel', e => { e.preventDefault(); orb.tr = Math.max(4, Math.min(45, orb.tr * Math.exp(e.deltaY * .001))); }, { passive: false });
-addEventListener('keydown', e => { if ($('dlg').open || e.target.matches('input')) return; const n = +e.key; if (n >= 1 && n <= 6) pick(tools()[n - 1][0]); else if (e.key === ' ' && !e.target.matches('button')) { e.preventDefault(); pause(); } else if (e.key === 'r') reset(); else if (e.key === 'b') rewind(); });
+addEventListener('keydown', e => { if ($('dlg').open || e.target.matches('input')) return; if (pilot) { audio(); const k = e.key.toLowerCase(); if (KEYS.includes(k)) { e.preventDefault(); keys.add(k); if (k === ' ') stage(); return; } } const n = +e.key; if (n >= 1 && n <= 6) pick(tools()[n - 1][0]); else if (e.key === ' ' && !e.target.matches('button')) { e.preventDefault(); pause(); } else if (e.key === 'r') reset(); else if (e.key === 'b' && !pilot) rewind(); });
+addEventListener('keyup', e => keys.delete(e.key.toLowerCase())); addEventListener('blur', () => keys.clear());
+// ---------- Pilotaje ----------
+let pilot = null, obst = [], engS = null; const keys = new Set(), KEYS = ['w', 's', 'a', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', 'control', ' '], stick = { x: 0, y: 0 };
+const chase = { a: 0, e: 0, f: new THREE.Vector3(0, 0, 1), u: new THREE.Vector3(0, 1, 0) }, chaseOn = () => pilot && pilot.spec.cam === 'chase' && pilot.alive;
+const engL = new THREE.PointLight(0xff8a3a, 0, 30, 1.8); scene.add(engL);
+const dust = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([...Array(1800)].map(() => (Math.random() - .5) * 80), 3)), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { C: { value: cam.position } },
+  vertexShader: 'uniform vec3 C;varying float a;void main(){vec3 p=mod(position-C+40.,80.)-40.+C;vec4 m=viewMatrix*vec4(p,1.);a=smoothstep(40.,8.,-m.z);gl_Position=projectionMatrix*m;gl_PointSize=2.;}', fragmentShader: 'varying float a;void main(){gl_FragColor=vec4(vec3(.8,.85,1.),a*.55);}' }));
+dust.frustumCulled = false; dust.visible = false; scene.add(dust);
+function input() {
+  const K = k => keys.has(k) ? 1 : 0, st = pilot.spec.stick === 'yaw';
+  const p = Math.max(-1, Math.min(1, stick.y + K('s') + K('arrowdown') - K('w') - K('arrowup'))), x = Math.max(-1, Math.min(1, stick.x + K('d') + K('arrowright') - K('a') - K('arrowleft'))), z = K('e') - K('q');
+  return st ? { p, y: x, r: z } : { p, r: x, y: z };
+}
+function startPilot() {
+  stopPilot(); const g = ENV[cfg.env].ground, b = sim.main; pilot = new Pilot(sim, SPEC[cfg.veh]); sim.ctrl = dt => pilot.step(dt, input());
+  if (cfg.veh !== 'cohete' || !g) b.held = false;
+  if (cfg.veh === 'caza') { const f = qrot(b, 0, 0, 1), v = g ? 32 : 6; b.vx = f[0] * v; b.vy = f[1] * v; b.vz = f[2] * v; pilot.thr = g ? .7 : .3; }
+  let sd = 99; const R = () => (sd = sd * 16807 % 2147483647) / 2147483647;
+  for (let i = 0; i < (g ? 46 : 64); i++) { // rocas en el desierto, asteroides en órbita
+    const a = R() * 6.283, d = g ? 40 + R() * 420 : 28 + R() * 330, r = g ? 1.2 + R() * R() * 7 : 1.5 + R() * R() * 11;
+    const p = g ? [Math.cos(a) * d, r * .55, Math.sin(a) * d] : (() => { const v = new THREE.Vector3(R() - .5, R() - .5, R() - .5).normalize().multiplyScalar(d); return [v.x, v.y, v.z]; })();
+    const o = sim.rock(p, [0, 0, 0], r, true), m = new THREE.Mesh(rockGeo, rockMat); m.scale.set(r, r * (g ? .7 + R() * .4 : 1), r * (.8 + R() * .4)); m.rotation.set(R() * 6, R() * 6, R() * 6); m.position.set(...p); m.castShadow = m.receiveShadow = true; m.userData = o; scene.add(m); rocks.push(m);
+  }
+  dust.visible = !g; $('hint').style.opacity = 1; used = true;
+  const tip = cfg.veh === 'cohete' ? (g ? 'Sube el empuje para despegar. ' : '') + 'Espacio o el botón separan las etapas.' : cfg.veh === 'caza' ? (g ? 'Por debajo de 90 km/h el caza entra en pérdida. ' : '') + 'Esquiva los ' + (g ? 'peñascos.' : 'asteroides.') : (g ? 'La nave flota sola; inclínala y acelera para moverte.' : 'En el vacío no hay rozamiento: para frenar, date la vuelta.');
+  say((matchMedia('(hover:hover)').matches ? 'W/S morro, A/D ' + (cfg.veh === 'cohete' ? 'giro' : 'alabeo') + ', Q/E ' + (cfg.veh === 'cohete' ? 'alabeo' : 'guiñada') + ', Mayús/Ctrl empuje. ' : 'Joystick para dirigir, barra de la derecha para el empuje. ') + tip);
+}
+function stopPilot() { pilot = null; if (sim) sim.ctrl = null; dust.visible = false; engL.intensity = 0; keys.clear(); if (engS) { try { engS.n.stop(); } catch { } engS = null; } }
+function stage() { if (!pilot || paused) return; const p = pilot.separate(); if (!p) return; sparks(p, 50, 5); for (let i = 0; i < 16; i++) smoke.put(p[0], p[1], p[2], rn(2), rn(2), rn(2), 1.5, 1.2, 1, .8, .8, .8); sound('crash', .5); ui(); }
+function flight(dt, real) {
+  if (!pilot) return; const t = pilot.thr; if (keys.has('shift')) pilot.thr = Math.min(1, t + real * .7); if (keys.has('control')) pilot.thr = Math.max(0, t - real * .7);
+  const on = pilot.alive && pilot.F > 0 && !paused ? pilot.thr * Math.min(1, pilot.F * 2) : 0, g = ENV[cfg.env].ground;
+  if (AC && cfg.snd) { if (!engS) { const n = AC.createBufferSource(), f = AC.createBiquadFilter(), gn = AC.createGain(); n.buffer = nb; n.loop = true; f.type = 'lowpass'; gn.gain.value = 0; n.connect(f).connect(gn).connect(AC.destination); n.start(); engS = { n, f, g: gn }; } engS.g.gain.setTargetAtTime(on ? .03 + .2 * on : 0, AC.currentTime, .08); engS.f.frequency.setTargetAtTime(110 + 800 * on, AC.currentTime, .08); }
+  if (!dt || !on) { engL.intensity *= .8; return; }
+  let lx = 0, ly = 0, lz = 0, ln = 0;
+  for (const z of pilot.noz) {
+    const b = sim.bodies[sim.body[z.i]]; if (b !== pilot.b) continue;
+    const o = qrot(b, z.p[0] - b.cx, z.p[1] - b.cy, z.p[2] - b.cz), d = qrot(b, 0, 0, -1), q = [b.px + o[0], b.py + o[1], b.pz + o[2]]; lx += q[0]; ly += q[1]; lz += q[2]; ln++;
+    const n = Math.ceil((phone ? 1.5 : 3) * on * (z.s > .3 ? 1.5 : 1)), ev = 12 + 16 * on;
+    for (let j = 0; j < n; j++) { const k = Math.random() * dt; fire.put(q[0] - b.vx * k, q[1] - b.vy * k, q[2] - b.vz * k, b.vx + d[0] * ev + rn(1.5), b.vy + d[1] * ev + rn(1.5), b.vz + d[2] * ev + rn(1.5), .12 + .16 * on, z.s * (1 + on), 1, 1, .55, .22); }
+    if (g && cfg.veh === 'cohete' && Math.random() < on * (phone ? .25 : .5)) { const c = .55 + Math.random() * .25; smoke.put(q[0], q[1], q[2], b.vx * .3 + d[0] * 8 + rn(2), b.vy * .3 + d[1] * 8 + rn(2), b.vz * .3 + d[2] * 8 + rn(2), 3 + Math.random() * 3, 1.2 + Math.random() * 1.5, 1, c, c * .97, c * .94); }
+    if (g && q[1] < 9 && Math.random() < on * .4) { const a = Math.random() * 6.28, v = 6 + Math.random() * 6; smoke.put(q[0], .3, q[2], Math.cos(a) * v, Math.random(), Math.sin(a) * v, 1.5 + Math.random() * 2, 1 + Math.random(), 1, .62, .5, .38); }
+  }
+  if (ln) { engL.position.set(lx / ln, ly / ln, lz / ln); engL.intensity = 25 + 70 * on; } else engL.intensity *= .8;
+}
+const V3 = a => new THREE.Vector3(a[0], a[1], a[2]), _o = new THREE.Vector3(), _t = new THREE.Vector3();
+function chaseCam(real) {
+  const b = pilot.b, T0 = V3([b.px, b.py, b.pz]), k = 1 - Math.exp(-real * 5);
+  chase.f.lerp(V3(qrot(b, 0, 0, 1)), k).normalize(); chase.u.lerp(V3(qrot(b, 0, 1, 0)), 1 - Math.exp(-real * 3)).normalize();
+  if (!P.size) { chase.a *= Math.exp(-real * 1.5); chase.e *= Math.exp(-real * 1.5); }
+  const D = pilot.spec.dist * orb.r / 17, side = _t.crossVectors(chase.f, chase.u).normalize();
+  _o.copy(chase.f).multiplyScalar(-D).addScaledVector(chase.u, D * .26).applyAxisAngle(chase.u, chase.a).applyAxisAngle(side, chase.e);
+  const q = calm ? 0 : shake * .22; cam.position.copy(T0).add(_o).add(V3([rn(q), rn(q), rn(q)])); if (ENV[cfg.env].ground) cam.position.y = Math.max(.5, cam.position.y);
+  cam.up.copy(chase.u); cam.lookAt(T0.addScaledVector(chase.f, D * .45).addScaledVector(chase.u, -D * (innerWidth < 900 ? .2 : .08)));
+}
+function hud() {
+  if (!pilot) return; const b = pilot.b, g = ENV[cfg.env].ground;
+  $('hV').textContent = Math.round(pilot.speed * 3.6).toLocaleString('es-ES'); $('hA').textContent = g ? Math.max(0, Math.round(b.py - 1)).toLocaleString('es-ES') + ' m' : '—'; $('hT').textContent = Math.round(pilot.thr * 100) + ' %';
+  $('thrF').style.height = pilot.thr * 100 + '%';
+  if (!pilot.alive && !pilot.told) { pilot.told = true; say('Sin control: la cabina se ha separado. Pulsa Reiniciar para volver a volar.'); }
+  else if (pilot.alive && g && cfg.veh === 'caza' && pilot.speed < 25 && b.py > 3 && fr % 120 === 0) say('Pérdida: acelera o baja el morro.');
+}
+// Joystick y acelerador táctiles
+{ const S = $('stick'), kn = $('knob'); let id = null;
+  const mv = e => { const r = S.getBoundingClientRect(), R = r.width / 2 - 20; let x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2; const l = Math.hypot(x, y); if (l > R) { x *= R / l; y *= R / l; } stick.x = x / R; stick.y = y / R; kn.style.transform = `translate(${x}px,${y}px)`; };
+  S.addEventListener('pointerdown', e => { audio(); id = e.pointerId; try { S.setPointerCapture(id); } catch { } mv(e); }); S.addEventListener('pointermove', e => { if (e.pointerId === id) mv(e); });
+  const end = e => { if (e.pointerId !== id) return; id = null; stick.x = stick.y = 0; kn.style.transform = ''; }; S.addEventListener('pointerup', end); S.addEventListener('pointercancel', end);
+  const T = $('thr'); let tid = null; const tv = e => { const r = T.getBoundingClientRect(); if (pilot) pilot.thr = Math.max(0, Math.min(1, 1 - (e.clientY - r.top) / r.height)); hud(); };
+  T.addEventListener('pointerdown', e => { audio(); tid = e.pointerId; try { T.setPointerCapture(tid); } catch { } tv(e); }); T.addEventListener('pointermove', e => { if (e.pointerId === tid) tv(e); });
+  T.addEventListener('pointerup', () => tid = null); T.addEventListener('pointercancel', () => tid = null);
+  T.addEventListener('keydown', e => { if (!pilot) return; const d = { ArrowUp: .1, ArrowRight: .1, ArrowDown: -.1, ArrowLeft: -.1 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); pilot.thr = Math.max(0, Math.min(1, pilot.thr + d)); hud(); } });
+  $('bS').onclick = () => { audio(); stage(); };
+}
 // ---------- Interfaz ----------
 const TS = [.05, .1, .25, .5, 1, 2], TL = ['1/20', '1/10', '1/4', '1/2', 'real', '×2'];
 let sayT = 0; function say(t) { $('hint').textContent = t; $('hint').style.opacity = 1; clearTimeout(sayT); sayT = setTimeout(() => { if (used) $('hint').style.opacity = 0; }, 3200); }
@@ -858,6 +1053,10 @@ function pause() { paused = !paused; $('bP').textContent = paused ? 'Seguir' : '
 const btn = (box, items, cur, f) => { box.innerHTML = ''; for (const [k, html] of items) { const b = document.createElement('button'); b.innerHTML = html; b.setAttribute('aria-pressed', k === cur); b.onclick = () => f(k); box.append(b); } };
 function busy(f) { $('load').style.display = 'grid'; $('load').style.background = 'rgba(7,9,13,.6)'; $('loadT').textContent = 'Ensamblando piezas…'; setTimeout(() => { f(); $('load').style.display = 'none'; }, 40); }
 function ui() {
+  const fly = cfg.mode === 'pilotar'; btn($('mode'), [['destruir', 'Destruir'], ['pilotar', 'Pilotar']], cfg.mode, k => { if (k === cfg.mode) return; audio(); cfg.mode = k; store.set(cfg); busy(() => { reset(); frameCam(); }); });
+  $('tools').hidden = $('sl').hidden = $('bR').hidden = fly; $('fly').hidden = !fly;
+  const st = pilot?.spec.stages; $('bS').hidden = !st || pilot.stage >= st.length; if (st && pilot.stage < st.length) $('bS').textContent = st[pilot.stage];
+  $('lS').textContent = SPEC[cfg.veh].stick === 'yaw' ? 'Dirección' : 'Morro y alabeo';
   btn($('veh'), Object.entries(VEH).map(([k, v]) => [k, v.name]), cfg.veh, k => { cfg.veh = k; store.set(cfg); busy(() => { build(); frameCam(); }); });
   btn($('tools'), tools().map(t => [t[0], `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${IC[t[0]]}"/></svg>${t[1]}`]), cfg.tool, pick);
   const O = [['Escenario', 'env', [['orbita', 'Órbita'], ['desierto', 'Campo de pruebas']]], ['Número de piezas (más piezas, más exigente)', 'n', [[1500, '1.500'], [4000, '4.000'], [6000, '6.000'], [10000, '10.000']]], ['Depósitos', 'fuel', [[true, 'Llenos, explotan'], [false, 'Vacíos']]], ['Cámara lenta al impactar', 'slow', [[true, 'Sí'], [false, 'No']]], ['Sonido', 'snd', [[true, 'Sí'], [false, 'No']]]];
@@ -873,10 +1072,11 @@ function stats() {
 // ---------- Bucle ----------
 let last = 0, fr = 0, slow = 0, idle = 0;
 function advance(real) {
-  let k = TS[+$('rT').value]; if (slowT > 0 && k > .2) { slowT -= real; k *= slowT > .25 ? .18 : .18 + .82 * (1 - Math.max(0, slowT) / .25); } let dt = paused ? 0 : real * k;
+  let k = pilot ? 1 : TS[+$('rT').value]; if (slowT > 0 && k > .2) { slowT -= real; k *= slowT > .25 ? .18 : .18 + .82 * (1 - Math.max(0, slowT) / .25); } let dt = paused ? 0 : real * k;
   if (rew) { stepRew(real); tex.needsUpdate = true; return 0; }
   for (let i = shots.length - 1; i >= 0; i--) { const s = shots[i]; s.t += dt * 2.6; const b = sim.bodies[sim.body[s.id]], o = qrot(b, s.off[0] + s.com[0] - b.cx, s.off[1] + s.com[1] - b.cy, s.off[2] + s.com[2] - b.cz), T = [b.px + o[0], b.py + o[1], b.pz + o[2]], t = Math.min(1, s.t * s.t * .6 + s.t * .4); s.m.position.set(s.s.x + (T[0] - s.s.x) * t, s.s.y + (T[1] - s.s.y) * t, s.s.z + (T[2] - s.s.z) * t); if (dt) { const q = s.m.position; fire.put(q.x, q.y, q.z, rn(.3), rn(.3), rn(.3), .35, .4, 1, 1, .55, .2); if (sim.env.ground) smoke.put(q.x, q.y, q.z, rn(.2), rn(.2), rn(.2), 1.1, .3, 1, .5, .5, .5); } if (s.t >= 1) { scene.remove(s.m); shots.splice(i, 1); const p = T.map((v, k) => v + s.h.d[k] * .22); fireball(p, .55 + .55 * s.E); sim.blast(p, .45 + .5 * s.E, 1.7 * s.E); slowmo(); } }
-  let left = dt; while (left > 1e-6) { const h = Math.min(left, 1 / 50); sim.step(h); left -= h; recT += h; if (recT >= recDt) { recT = 0; if (sim.broken || sim.entry || sim.rocks.length || !sim.main.held && sim.env.ground) snap(); } }
+  let left = dt; while (left > 1e-6) { const h = Math.min(left, 1 / 50); sim.step(h); left -= h; recT += h; if (recT >= recDt) { recT = 0; if (!pilot && (sim.broken || sim.entry || sim.rocks.length || !sim.main.held && sim.env.ground)) snap(); } }
+  flight(dt, real);
   beam.visible = false; if (beamOn && dt) { const h = aim(...beamOn); if (h) { sim.beam(h.p, h.d, Math.max(dt, real * .4), power()); const s = new THREE.Vector3(.9, -.9, -.5).applyQuaternion(cam.quaternion).add(cam.position); beam.position.copy(s); beam.lookAt(...h.p); beam.scale.z = s.distanceTo(new THREE.Vector3(...h.p)); beam.visible = true; sparks(h.p, 4, 4, h.d.map(v => -v * .4)); fire.put(...h.p, 0, 0, 0, .08, .6, 1, 1, .6, .3); } }
   if (dt && (sim.entry || sim.broken)) { // estelas de las piezas al rojo
     const f = sim.env.flow, e = sim.entry, n = phone ? 24 : 50; for (let j = 0; j < n; j++) { const i = Math.random() * sim.n | 0; if (sim.heat[i] < .7 || sim.scale[i] < .5) continue; const s = e ? 12 * e : 0; fire.put(sim.w[i * 3], sim.w[i * 3 + 1], sim.w[i * 3 + 2], f[0] * s + rn(.4), f[1] * s + rn(.4), f[2] * s + rn(.4), e ? .55 : .4, e ? .6 : .28, 1, e ? .45 : 1, e ? .17 : .45, e ? .05 : .12); }
@@ -886,12 +1086,13 @@ function advance(real) {
 function frame(now) {
   requestAnimationFrame(frame); const real = Math.min(.05, (now - last) / 1000 || 0); last = now; const dt = advance(real);
   smoke.u.T.value += dt; fire.u.T.value += dt; smoke.u.G.value = fire.u.G.value = ENV[cfg.env].ground ? 7 : 0; smoke.up(); fire.up(); for (const l of flashes) l.intensity *= Math.exp(-real * 7);
-  for (const m of rocks) { const a = m.userData; m.position.set(...a.p); m.rotation.set(a.life * a.ax, a.life * a.ay, 0); if (a.life > 13.9) m.visible = false; }
-  const M = sim.main, g = ENV[cfg.env].ground; if (sim.broken > sim.nb * .02 || g && !M.held) { const t = new THREE.Vector3(M.px, g ? Math.max(1.2, M.py * .8) : M.py, M.pz); if (t.length() < 26 && M.sh.length > sim.n * .15) followT.lerp(t, 1 - Math.exp(-real * 1.2)); }
-  if (!used && !P.size && !calm) orb.ta += real * .05; const s = 1 - Math.exp(-real * 12); orb.a += (orb.ta - orb.a) * s; orb.e += (orb.te - orb.e) * s; orb.r += (orb.tr - orb.r) * s; shake *= Math.exp(-real * 4);
-  const lift = innerWidth < 900 ? (cfg.env === 'orbita' ? .07 : .05) * orb.r : .035 * orb.r, q = calm ? 0 : shake * .22; cam.position.set(followT.x + Math.sin(orb.a) * Math.cos(orb.e) * orb.r + rn(q), Math.max(g ? .4 : -99, followT.y + Math.sin(orb.e) * orb.r + rn(q)), followT.z + Math.cos(orb.a) * Math.cos(orb.e) * orb.r + rn(q)); cam.lookAt(followT.x, followT.y - lift, followT.z);
+  for (const m of rocks) { const a = m.userData; if (a.fixed) continue; m.position.set(...a.p); m.rotation.set(a.life * a.ax, a.life * a.ay, 0); if (a.life > 13.9) m.visible = false; }
+  const M = sim.main, g = ENV[cfg.env].ground; if (pilot) followT.set(pilot.b.px, pilot.b.py, pilot.b.pz); else if (sim.broken > sim.nb * .02 || g && !M.held) { const t = new THREE.Vector3(M.px, g ? Math.max(1.2, M.py * .8) : M.py, M.pz); if (t.length() < 26 && M.sh.length > sim.n * .15) followT.lerp(t, 1 - Math.exp(-real * 1.2)); }
+  if (!used && !P.size && !calm && !pilot) orb.ta += real * .05; const s = 1 - Math.exp(-real * 12); orb.a += (orb.ta - orb.a) * s; orb.e += (orb.te - orb.e) * s; orb.r += (orb.tr - orb.r) * s; shake *= Math.exp(-real * 4);
+  if (chaseOn()) chaseCam(real); else {
+  cam.up.set(0, 1, 0); const lift = innerWidth < 900 ? (cfg.env === 'orbita' ? .07 : .05) * orb.r : .035 * orb.r, q = calm ? 0 : shake * .22; cam.position.set(followT.x + Math.sin(orb.a) * Math.cos(orb.e) * orb.r + rn(q), Math.max(g ? .4 : -99, followT.y + Math.sin(orb.e) * orb.r + rn(q)), followT.z + Math.cos(orb.a) * Math.cos(orb.e) * orb.r + rn(q)); cam.lookAt(followT.x, followT.y - lift, followT.z); }
   const S = bake(cfg.env).S; sun.target.position.copy(followT); sun.position.copy(S).multiplyScalar(32).add(followT);
-  composer.render(); if (++fr % 8 === 0) stats();
+  composer.render(); if (++fr % 8 === 0) { stats(); hud(); }
   if (real > .034) slow++; else slow = Math.max(0, slow - .5); if (slow > 40 && dpr > .8) { dpr *= .82; slow = 0; fit(); }
 }
 addEventListener('resize', fit);

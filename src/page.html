@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Punto de ruptura</title>
-<meta name="claude:search" content="Simulador 3D de destrucción en el navegador. Eliges una nave espacial, un cohete o un caza, hechos de miles de piezas unidas entre sí, y los rompes con misiles, cañón, láser, asteroides, reentrada o caída. Cámara lenta, rebobinado y estado de cada componente. Juego de físicas tipo sandbox con Three.js.">
+<meta name="claude:search" content="Simulador 3D de destrucción y vuelo en el navegador. Eliges una nave espacial, un cohete o un caza, hechos de miles de piezas unidas entre sí, y los rompes con misiles, cañón, láser, asteroides, reentrada o caída, o los pilotas con joystick y acelerador entre rocas y asteroides. Cámara lenta, rebobinado, separación de etapas y estado de cada componente. Juego de físicas tipo sandbox con Three.js.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=B612:wght@400;700&display=swap">
 <style>
@@ -50,7 +50,22 @@ input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;ba
 input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:rgba(255,255,255,.3)}
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-9px;border-radius:50%;background:#fff;border:0}
 input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;background:#fff;border:0}
-.acts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.acts{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
+.seg.mode{display:flex;padding:3px;border:1px solid var(--line);border-radius:10px}
+.mode button{flex:1;min-height:36px;color:var(--dim)}
+.mode [aria-pressed=true]{background:var(--ink);color:#101318;font-weight:700}
+.fly{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:2px 4px}
+.fly[hidden],[hidden]{display:none!important}
+.stickw{display:grid;justify-items:center;gap:4px;font-size:12px;color:var(--dim)}
+.stick{width:124px;height:124px;border-radius:50%;border:1px solid var(--line);background:radial-gradient(circle,rgba(255,255,255,.1) 0 30%,rgba(255,255,255,.04) 31% 100%);display:grid;place-items:center;touch-action:none;cursor:grab}
+.stick i{width:52px;height:52px;border-radius:50%;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.5);pointer-events:none}
+.thr{width:58px;height:124px;border-radius:14px;border:1px solid var(--line);background:rgba(255,255,255,.06);position:relative;overflow:hidden;touch-action:none;cursor:ns-resize}
+.thr i{position:absolute;left:0;right:0;bottom:0;height:0;background:linear-gradient(var(--or),#ffb14a);pointer-events:none}
+.hud{display:grid;gap:8px;justify-items:stretch}
+.hn{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;text-align:center;font-size:12px;color:var(--dim)}
+.hn b{display:block;font-size:20px;color:#fff;font-variant-numeric:tabular-nums;white-space:nowrap}
+.stage{background:var(--or);color:#140500;font-weight:700;font-size:14px}
+@media(max-width:420px){.stick{width:108px;height:108px}.thr{width:50px;height:108px}.hn{grid-template-columns:1fr;gap:2px}.hn b{font-size:17px}.fly{gap:6px}}
 .acts button{border:1px solid var(--line);font-size:14px;padding:0 4px}
 .acts button:active,.tools button:active{transform:translateY(1px)}
 @media(hover:hover){.acts button:hover,.tools button:not([aria-pressed=true]):hover,.veh button:not([aria-pressed=true]):hover{background:rgba(255,255,255,.12);color:#fff}}
@@ -84,8 +99,14 @@ dialog h2{font-size:20px;margin:0 0 10px}
   </div>
   <div class="box hint" id="hint">Toca la nave para disparar. Arrastra para girar.</div>
   <div class="box dock">
+    <div class="seg mode" id="mode" role="group" aria-label="Modo"></div>
     <div class="tools" id="tools"></div>
-    <div class="sl">
+    <div class="fly" id="fly" hidden>
+      <div class="stickw"><div class="stick" id="stick" aria-label="Joystick de dirección"><i id="knob"></i></div><span id="lS">Morro y alabeo</span></div>
+      <div class="hud"><div class="hn"><span><b id="hV">0</b>km/h</span><span><b id="hA">0 m</b>altura</span><span><b id="hT">0 %</b>empuje</span></div><button id="bS" class="stage" hidden>Separar aceleradores</button></div>
+      <div class="stickw"><div class="thr" id="thr" tabindex="0" role="slider" aria-label="Empuje"><i id="thrF"></i></div><span>Empuje</span></div>
+    </div>
+    <div class="sl" id="sl">
       <label>Potencia <output id="oE"></output><input id="rE" type="range" min="20" max="200" value="90" step="5"></label>
       <label>Tiempo <output id="oT"></output><input id="rT" type="range" min="0" max="5" value="4" step="1"></label>
     </div>
