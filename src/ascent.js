@@ -30,12 +30,25 @@ export class Ascent {
     if (!this.on || !st.launched || st.result || this.fall || st.cutEngineCue && !st.engineOn) return null;
     const g = st.guidanceAngle, c = Math.cos(g); return [c * D[0], -Math.sin(g), c * D[2]];
   }
-  // Adónde va el cohete si apaga el motor ahora (el predictor de Last Loop): puntos en km, y si cae, escapa o sigue en órbita
+  // Adónde va el cohete si apaga el motor ahora. Vuela una copia del estado con el modelo de vuelo y las reglas de
+  // Last Loop (que atrapan la órbita al pasar de 170 km rápido y casi en horizontal), no solo la parábola.
+  // Devuelve los puntos (km, coordenadas del planeta) y cómo acaba: caida, orbita, escape o null si no se sabe.
   predict() {
-    const st = this.st; if (!st.launched || !this.on) return { points: [], end: null };
-    const r = this.fs.model.predictPath(st), last = r.points[r.points.length - 1];
-    const R = FLIGHT_WORLD.planetRadius, high = last && Math.hypot(last.x, last.y) - R >= FLIGHT_WORLD.earthEscapeAltitude * .98;
-    return { points: r.points, end: r.impact ? 'caida' : r.completeOrbit ? 'orbita' : high ? 'escape' : 'orbita' };
+    const st = this.st, m = this.fs.model, pc = this.fs.phaseController, F = FLIGHT_WORLD;
+    if (!st.launched || !this.on) return { points: [], end: null };
+    if (st.orbitAchieved) return { points: [], end: 'orbita' };
+    if (this.fall || st.result) { const r = m.predictPath(st); return { points: r.points, end: r.impact ? 'caida' : null }; }
+    const s = structuredClone(st), pts = [{ ...s.position }], H = .25; let end = null;
+    for (let i = 0; i < 2400 && !end; i++) {
+      m.step(s, H, { engineOn: false }); pc.update(s, H, F);
+      if (i % 4 === 3) pts.push({ ...s.position });
+      if (s.result === 'success') end = 'orbita';
+      else if (s.failure === 'escaped') end = 'escape';
+      else if (s.failure === 'crashed' || !s.launched || s.altitude <= 0) end = 'caida';
+      else if (s.result) end = s.verticalVelocity < 0 ? 'caida' : null;
+      if (s.result) break;
+    }
+    pts.push({ ...s.position }); return { points: pts, end };
   }
   // Inclinar hacia la dirección de avance con la tecla D (derecha en pantalla)
   input(inp) { return { ...inp, y: -inp.y }; }

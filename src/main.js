@@ -345,7 +345,7 @@ function guideArrow(a) {
   arrow.userData.m.color.setHex(Math.abs(a.st.guidanceError) < 6 * Math.PI / 180 ? 0x5be38a : 0xffb14a);
 }
 // Mapa de la trayectoria (como en Last Loop): el planeta, la órbita buscada, lo recorrido y adónde irías si apagas el motor
-const END = { caida: 'Si apagas ahora, caes', orbita: 'Si apagas ahora, sigues en órbita', escape: 'Si apagas ahora, escapas del planeta' };
+const END = { caida: 'Si apagas ahora, caes', orbita: 'Si apagas ahora, llegas a la órbita', escape: 'Si apagas ahora, te pierdes en el espacio' };
 function ascentMap(a) {
   const C = $('mapC'), x = C.getContext('2d'), W = C.width, st = a.st, F = FLIGHT_WORLD, R = F.planetRadius, S = W / 2 / (R + F.targetOrbitAltitude + 40);
   const P = p => [W / 2 + p.x * S, W / 2 + p.y * S], ring = (r, w) => { x.beginPath(); x.arc(W / 2, W / 2, r * S, 0, Math.PI * 2); w ? x.stroke() : x.fill(); };
@@ -353,8 +353,9 @@ function ascentMap(a) {
   x.clearRect(0, 0, W, W); x.lineCap = x.lineJoin = 'round';
   x.fillStyle = 'rgba(90,160,255,.16)'; ring(R + F.atmosphereHeight); x.fillStyle = '#1b3550'; ring(R);
   x.fillStyle = '#c9a77c'; x.beginPath(); x.arc(W / 2, W / 2 - R * S, 5, 0, Math.PI * 2); x.fill(); // la plataforma
-  x.setLineDash([6, 7]); x.strokeStyle = 'rgba(255,255,255,.4)'; x.lineWidth = 2; ring(R + F.targetOrbitAltitude, 1);
-  const pr = a.predict(); x.strokeStyle = pr.end === 'caida' ? '#ff5a1f' : '#5be38a'; x.lineWidth = 3; if (pr.points.length > 1) line(pr.points, pr.end === 'orbita' && st.orbitAchieved);
+  const pr = a.predict(), col = { caida: '#ff5a1f', orbita: '#5be38a' }[pr.end] || '#ffb14a';
+  x.setLineDash([6, 7]); x.strokeStyle = pr.end === 'orbita' ? '#5be38a' : 'rgba(255,255,255,.4)'; x.lineWidth = 2; ring(R + F.targetOrbitAltitude, 1); // la órbita buscada
+  x.strokeStyle = col; x.lineWidth = 3; if (pr.points.length > 1) line(pr.points);
   x.setLineDash([]); x.strokeStyle = '#fff'; x.lineWidth = 3; if (a.track.length > 1) line([...a.track, st.position]);
   if (pr.end === 'caida' && pr.points.length) { const [u, v] = P(pr.points[pr.points.length - 1]); x.strokeStyle = '#ff5a1f'; x.lineWidth = 3; x.beginPath(); x.moveTo(u - 7, v - 7); x.lineTo(u + 7, v + 7); x.moveTo(u + 7, v - 7); x.lineTo(u - 7, v + 7); x.stroke(); }
   if (a.on) { const [u, v] = P(st.position), o = st.orientation; x.strokeStyle = '#fff'; x.lineWidth = 3; x.beginPath(); x.moveTo(u, v); x.lineTo(u + Math.cos(o) * 16, v + Math.sin(o) * 16); x.stroke(); x.fillStyle = '#fff'; x.beginPath(); x.arc(u, v, 6, 0, Math.PI * 2); x.fill(); }
