@@ -73,3 +73,25 @@ test('Falcon 9: inclinarlo fuera del plano del lanzamiento le quita empuje', () 
   const { asc } = fly('falcon9', withThrottle((s, t) => ({ p: t > 3 && t < 5 ? -1 : 0, r: 0, y: 0, thr: 1 })), 8);
   assert.ok(asc.st.throttle < .95 && asc.st.throttle > .2, `empuje ${asc.st.throttle.toFixed(2)} con el cohete de lado`);
 });
+
+test('Falcon 9: la flecha de guía empieza recta hacia arriba y se tumba hacia la órbita; el mapa avisa de la caída', () => {
+  const seen = { pad: null, early: null, late: null, predEarly: null, predOrbit: null };
+  const probe = (st, t, pilot) => {
+    const a = pilot.ascent;
+    if (!st.launched && seen.pad === null) seen.pad = a.guide();
+    if (st.launched && st.altitude > .5 && !seen.early) { seen.early = a.guide(); seen.predEarly = a.predict(); }
+    if (st.altitude > 70 && !st.cutEngineCue && !seen.late) seen.late = a.guide();
+    if (st.result === 'success' && !seen.predOrbit) seen.predOrbit = a.predict();
+    return withThrottle(guided)(st, t, pilot);
+  };
+  const { st, asc } = fly('falcon9', probe);
+  assert.equal(st.result, 'success', st.reason);
+  assert.equal(seen.pad, null, 'en la plataforma no hay flecha');
+  assert.ok(seen.early[1] > .99, `al despegar la flecha apunta arriba: ${seen.early}`);
+  assert.ok(seen.late[0] > .5 && seen.late[1] < .7, `a 70 km la flecha se ha tumbado hacia la dirección de avance: ${seen.late}`);
+  assert.ok(Math.abs(Math.hypot(...seen.late) - 1) < 1e-9, 'la dirección es unitaria');
+  assert.equal(seen.predEarly.end, 'caida', 'apagar nada más despegar es caer');
+  assert.equal(seen.predOrbit.end, 'orbita', 'en órbita el mapa dice que sigues en órbita');
+  assert.ok(asc.track.length > 20, `la ruta recorrida tiene ${asc.track.length} puntos`);
+  assert.equal(asc.guide(), null, 'tras llegar a la órbita no hay flecha');
+});

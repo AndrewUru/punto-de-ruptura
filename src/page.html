@@ -66,6 +66,9 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
 .hn b{display:block;font-size:20px;color:#fff;font-variant-numeric:tabular-nums;white-space:nowrap}
 .hm{font-size:13px;line-height:1.35;text-align:center;color:#dfe4ea;min-height:2.7em;text-wrap:balance}
 .hm b{color:#fff}
+.map{position:fixed;right:max(10px,env(safe-area-inset-right));top:calc(max(10px,env(safe-area-inset-top)) + 58px);width:184px;padding:6px 6px 7px;display:grid;gap:4px;font-size:12px;text-align:center;color:#dfe4ea;pointer-events:none}
+.map canvas{position:static;width:100%;height:auto;aspect-ratio:1}
+@media(max-width:560px){.map{width:128px;top:calc(max(10px,env(safe-area-inset-top)) + 104px);font-size:11px}}
 .stage{background:var(--or);color:#140500;font-weight:700;font-size:14px}
 @media(max-width:420px){.stick{width:108px;height:108px}.thr{width:50px;height:108px}.hn{grid-template-columns:1fr;gap:2px}.hn b{font-size:17px}.fly{gap:6px}}
 .acts button{border:1px solid var(--line);font-size:14px;padding:0 4px}
@@ -115,6 +118,7 @@ dialog h2{font-size:20px;margin:0 0 10px}
     <div class="acts"><button id="bP">Pausa</button><button id="bR">Rebobinar</button><button id="bN">Reiniciar</button><button id="bA">Ajustes</button></div>
   </div>
 </div>
+<figure class="box map" id="map" hidden><canvas id="mapC" width="368" height="368" role="img" aria-label="Mapa de la trayectoria"></canvas><figcaption id="mapT"></figcaption></figure>
 <aside class="box parts" id="parts" aria-label="Estado de los componentes"></aside>
 <dialog id="dlg"><h2>Ajustes</h2><div id="opts"></div><button class="close" id="bC">Listo</button></dialog>
 <div id="load"><b>Punto de ruptura</b><span id="loadT">Cargando el motor 3D…</span></div>

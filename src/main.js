@@ -7,6 +7,7 @@ import { buildVehicle, VEH } from './vehicles.js';
 import { Sim, qrot, qinv } from './sim.js';
 import { Pilot, SPEC } from './pilot.js';
 import { Ascent, KM } from './ascent.js';
+import { FLIGHT_WORLD } from './flight/FlightModel.js';
 // ---------- Escena ----------
 const $ = id => document.getElementById(id), phone = Math.min(innerWidth, innerHeight) < 600, calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 const store = { get() { try { return JSON.parse(localStorage.getItem('ruptura') || '{}'); } catch { return {}; } }, set(v) { try { localStorage.setItem('ruptura', JSON.stringify(v)); } catch { } } };
@@ -265,7 +266,7 @@ function startPilot() {
   }
   dust.visible = !g; $('hint').style.opacity = 1; used = true;
   const kb = matchMedia('(hover:hover)').matches;
-  if (pilot.ascent) return say((kb ? 'Mayús sube el empuje y Ctrl lo baja. ' : 'La barra de la derecha es el empuje. ') + 'Despega y sigue las indicaciones hasta la órbita.', true);
+  if (pilot.ascent) return say((kb ? 'Mayús sube el empuje y Ctrl lo baja. ' : 'La barra de la derecha es el empuje. ') + 'Despega y sigue la flecha verde hasta la órbita.', true);
   const tip = isRocket() ? (g ? 'Sube el empuje para despegar. ' : '') + 'Espacio o el botón separan las etapas.' : cfg.veh === 'caza' ? (g ? 'Por debajo de 90 km/h el caza entra en pérdida. ' : '') + 'Esquiva los ' + (g ? 'peñascos.' : 'asteroides.') : (g ? 'La nave flota sola; inclínala y acelera para moverte.' : 'En el vacío no hay rozamiento: para frenar, date la vuelta.');
   say((kb ? 'W/S morro, A/D ' + (isRocket() ? 'giro' : 'alabeo') + ', Q/E ' + (isRocket() ? 'alabeo' : 'guiñada') + ', Mayús/Ctrl empuje. ' : 'Joystick para dirigir, barra de la derecha para el empuje. ') + tip);
 }
@@ -308,8 +309,7 @@ function hud() {
   else if (pilot.alive && g && cfg.veh === 'caza' && pilot.speed < 25 && b.py > 3 && fr % 120 === 0) say('Pérdida: acelera o baja el morro.');
 }
 // HUD del ascenso: datos del modelo de vuelo y la instrucción del momento (como en Last Loop)
-// Los textos de Last Loop hablan de su flecha de guía; aquí la guía, de momento, es la instrucción del HUD
-const why = st => (st.reason || '').replace('Sigue la flecha:', 'Sigue las indicaciones:');
+const why = st => st.reason || '';
 const nf = (v, d = 0) => v.toLocaleString('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d });
 function ascentHud(a) {
   const st = a.st, H = st.altitude, kb = matchMedia('(hover:hover)').matches, err = st.guidanceError * 180 / Math.PI;
@@ -322,12 +322,48 @@ function ascentHud(a) {
     : st.separationCue ? 'Etapa vacía: sepárala' + (kb ? ' con Espacio.' : '.')
     : st.cutEngineCue ? (st.engineOn ? 'Ya tienes velocidad orbital: apaga el motor' + (kb ? ' (Ctrl).' : '.') : 'Planea hasta la órbita.')
     : !st.engineOn && st.fuelRemaining > .01 ? 'Enciende el motor' + (kb ? ' (Mayús).' : '.')
-    : err > 6 ? 'Inclina el cohete a la derecha' + (kb ? ' (D) →' : ' →') : err < -6 ? '← Enderézalo' + (kb ? ' (A)' : '') : 'Rumbo correcto: mantén el empuje.';
-  $('hM').innerHTML = `<b>${st.phase}</b> · ${name} · combustible ${fuel} %<br>${cue}`;
+    : err > 6 ? 'Alinea el cohete con la flecha: inclínalo a la derecha' + (kb ? ' (D) →' : ' →') : err < -6 ? '← Alinea el cohete con la flecha: enderézalo' + (kb ? ' (A)' : '') : 'Rumbo correcto: mantén el empuje.';
+  $('hM').innerHTML = `<b>${st.phase}</b> · ${name} · combustible ${fuel} %<br>${cue}`; ascentMap(a);
+}
+// Flecha de guía: al lado del cohete y paralela a donde hay que apuntar; se trata de alinear el cohete con ella.
+// Verde si vas en rumbo, ámbar si no
+const arrow = new THREE.Group(); {
+  const m = new THREE.MeshBasicMaterial({ color: 0x5be38a, transparent: true, opacity: .9, depthTest: false, depthWrite: false, toneMapped: false });
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(.035, .035, .72, 10).translate(0, -.14, 0), m), head = new THREE.Mesh(new THREE.ConeGeometry(.11, .28, 16).translate(0, .36, 0), m);
+  arrow.add(shaft, head); arrow.renderOrder = 10; shaft.renderOrder = head.renderOrder = 10; arrow.visible = false; scene.add(arrow); arrow.userData.m = m;
+}
+const _up = new THREE.Vector3(0, 1, 0), _f = new THREE.Vector3(), _s = new THREE.Vector3();
+function guideArrow(a) {
+  const d = pilot.alive && a.guide(); arrow.visible = !!d; if (!d) return;
+  // largo y grosor del cohete: la pieza más adelantada y la más alejada del eje
+  const b = pilot.b, n = qrot(b, 0, 0, 1), w = sim.w; let nose = 0, tail = 0, wide = 0;
+  for (const i of b.sh) { const x = w[i * 3] - b.px, y = w[i * 3 + 1] - b.py, z = w[i * 3 + 2] - b.pz, k = x * n[0] + y * n[1] + z * n[2]; nose = Math.max(nose, k); tail = Math.min(tail, k); wide = Math.max(wide, Math.hypot(x - n[0] * k, y - n[1] * k, z - n[2] * k)); }
+  // a la izquierda del cohete mientras sube; por encima cuando ya va de lado
+  const D = V3(d), side = _s.crossVectors(D, cam.getWorldDirection(_f)).normalize(), L = (nose - tail) * .55, mid = (nose + tail) / 2;
+  arrow.position.set(b.px + n[0] * mid, b.py + n[1] * mid, b.pz + n[2] * mid).addScaledVector(side, wide + L * .18 + .4);
+  arrow.quaternion.setFromUnitVectors(_up, D); arrow.scale.setScalar(L);
+  arrow.userData.m.color.setHex(Math.abs(a.st.guidanceError) < 6 * Math.PI / 180 ? 0x5be38a : 0xffb14a);
+}
+// Mapa de la trayectoria (como en Last Loop): el planeta, la órbita buscada, lo recorrido y adónde irías si apagas el motor
+const END = { caida: 'Si apagas ahora, caes', orbita: 'Si apagas ahora, sigues en órbita', escape: 'Si apagas ahora, escapas del planeta' };
+function ascentMap(a) {
+  const C = $('mapC'), x = C.getContext('2d'), W = C.width, st = a.st, F = FLIGHT_WORLD, R = F.planetRadius, S = W / 2 / (R + F.targetOrbitAltitude + 40);
+  const P = p => [W / 2 + p.x * S, W / 2 + p.y * S], ring = (r, w) => { x.beginPath(); x.arc(W / 2, W / 2, r * S, 0, Math.PI * 2); w ? x.stroke() : x.fill(); };
+  const line = (pts, close) => { x.beginPath(); pts.forEach((p, i) => { const [u, v] = P(p); i ? x.lineTo(u, v) : x.moveTo(u, v); }); if (close) x.closePath(); x.stroke(); };
+  x.clearRect(0, 0, W, W); x.lineCap = x.lineJoin = 'round';
+  x.fillStyle = 'rgba(90,160,255,.16)'; ring(R + F.atmosphereHeight); x.fillStyle = '#1b3550'; ring(R);
+  x.fillStyle = '#c9a77c'; x.beginPath(); x.arc(W / 2, W / 2 - R * S, 5, 0, Math.PI * 2); x.fill(); // la plataforma
+  x.setLineDash([6, 7]); x.strokeStyle = 'rgba(255,255,255,.4)'; x.lineWidth = 2; ring(R + F.targetOrbitAltitude, 1);
+  const pr = a.predict(); x.strokeStyle = pr.end === 'caida' ? '#ff5a1f' : '#5be38a'; x.lineWidth = 3; if (pr.points.length > 1) line(pr.points, pr.end === 'orbita' && st.orbitAchieved);
+  x.setLineDash([]); x.strokeStyle = '#fff'; x.lineWidth = 3; if (a.track.length > 1) line([...a.track, st.position]);
+  if (pr.end === 'caida' && pr.points.length) { const [u, v] = P(pr.points[pr.points.length - 1]); x.strokeStyle = '#ff5a1f'; x.lineWidth = 3; x.beginPath(); x.moveTo(u - 7, v - 7); x.lineTo(u + 7, v + 7); x.moveTo(u + 7, v - 7); x.lineTo(u - 7, v + 7); x.stroke(); }
+  if (a.on) { const [u, v] = P(st.position), o = st.orientation; x.strokeStyle = '#fff'; x.lineWidth = 3; x.beginPath(); x.moveTo(u, v); x.lineTo(u + Math.cos(o) * 16, v + Math.sin(o) * 16); x.stroke(); x.fillStyle = '#fff'; x.beginPath(); x.arc(u, v, 6, 0, Math.PI * 2); x.fill(); }
+  const t = !a.on ? 'Trayectoria' : st.orbitAchieved ? 'En órbita' : !st.launched ? 'Órbita: línea discontinua' : END[pr.end] || 'Trayectoria';
+  if ($('mapT').textContent !== t) { $('mapT').textContent = t; C.setAttribute('aria-label', 'Mapa de la trayectoria. ' + t + '.'); }
 }
 // Ascenso: el suelo se aleja, el cielo se oscurece y la Tierra se curva; las estrellas y las líneas de velocidad aparecen
 function ascentView(real) {
-  const a = pilot?.ascent; if (!a) return; const st = a.st, H = a.on ? st.altitude : 0, t = a.on ? 1 - st.atmosphereDensity : 0, sm = (x, y, v) => Math.min(1, Math.max(0, (v - x) / (y - x)));
+  const a = pilot?.ascent; if (!a) { arrow.visible = false; return; } const st = a.st, H = a.on ? st.altitude : 0, t = a.on ? 1 - st.atmosphereDensity : 0, sm = (x, y, v) => Math.min(1, Math.max(0, (v - x) / (y - x)));
   ground.position.y = -H * KM; if (a.on) uO.value.set(st.downrange * KM * a.dr[0], st.downrange * KM * a.dr[2]); // tras el choque el suelo vuelve a su sitio
   groundMat.opacity = 1 - sm(3, 8, H); ground.visible = groundMat.opacity > 0;
   if (scene.fog) { const k = 1 + 60 * sm(4, 20, H); scene.fog.near = 140 * k; scene.fog.far = 1300 * k; }
@@ -336,6 +372,7 @@ function ascentView(real) {
   stars.visible = H > 30; stars.material.opacity = sm(30, 80, H);
   a.dip = .5 * sm(15, 110, H); // la cámara mira más hacia abajo para que se vea el planeta
   const sp = sm(1.2, 2.5, st.speed) * sm(12, 25, H); dust.visible = a.on && sp > 0; dust.material.uniforms.K.value = sp; dustO.addScaledVector(V3(a.flow), real); dustO.set(dustO.x % 80, dustO.y % 80, dustO.z % 80);
+  guideArrow(a);
   const e = a.event; a.event = null; if (!e) return;
   if (e === 'despegue') say('¡Despegue!');
   else if (e === 'orbita') { say(why(st), true); orb.tr *= 1.6; }
@@ -363,7 +400,7 @@ function busy(f) { $('load').style.display = 'grid'; $('load').style.background 
 function ui() {
   const fly = cfg.mode === 'pilotar'; btn($('mode'), [['destruir', 'Destruir'], ['pilotar', 'Pilotar']], cfg.mode, k => { if (k === cfg.mode) return; audio(); cfg.mode = k; store.set(cfg); busy(() => { reset(); frameCam(); }); });
   $('tools').hidden = $('sl').hidden = $('bR').hidden = fly; $('fly').hidden = !fly;
-  $('hM').hidden = !pilot?.ascent;
+  $('hM').hidden = $('map').hidden = !pilot?.ascent;
   const st = pilot?.spec.stages; $('bS').hidden = !st || pilot.stage >= st.length || pilot.ascent && !pilot.ascent.on; if (st && pilot.stage < st.length) $('bS').textContent = st[pilot.stage].label;
   $('lS').textContent = SPEC[cfg.veh].stick === 'yaw' ? 'Dirección' : 'Morro y alabeo';
   btn($('veh'), Object.entries(VEH).map(([k, v]) => [k, v.name]), cfg.veh, k => { cfg.veh = k; store.set(cfg); busy(() => { build(); frameCam(); }); });

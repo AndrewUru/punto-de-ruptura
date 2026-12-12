@@ -3,6 +3,7 @@
 // La simulación de piezas se ocupa del cohete y de lo que se suelta, en un sistema de referencia que viaja
 // con él: el cohete se queda donde está y el suelo, el humo y las etapas sueltas se mueven a su alrededor.
 import FlightSimulator from './flight/FlightSimulator.js';
+import { FLIGHT_WORLD } from './flight/FlightModel.js';
 import { qrot } from './sim.js';
 
 export const KM = 100; // unidades de la escena por kilómetro, para todo lo que se ve pasar
@@ -19,8 +20,23 @@ export class Ascent {
     const P = n => pilot.P(n); this.burnIds = flight.burn.map(l => l.map(P));
     this.drops = flight.stages.length - 1; // separaciones que sueltan una etapa de vuelo; la última abre la cofia
     this.on = true; this.launched = false; this.att = -Math.PI / 2; this.burn = 0; this.flow = [0, 0, 0]; this.event = null; this.fall = false;
+    this.track = []; // ruta recorrida, en las coordenadas del planeta de Last Loop (km, y hacia abajo)
   }
   get st() { return this.fs.state; }
+  // Hacia dónde pide la guía que apunte el cohete, en coordenadas de la escena (vector unitario), o null si no pide nada:
+  // antes del despegue, tras el resultado, en caída o cuando toca planear hasta la órbita
+  guide() {
+    const st = this.st, D = this.dr;
+    if (!this.on || !st.launched || st.result || this.fall || st.cutEngineCue && !st.engineOn) return null;
+    const g = st.guidanceAngle, c = Math.cos(g); return [c * D[0], -Math.sin(g), c * D[2]];
+  }
+  // Adónde va el cohete si apaga el motor ahora (el predictor de Last Loop): puntos en km, y si cae, escapa o sigue en órbita
+  predict() {
+    const st = this.st; if (!st.launched || !this.on) return { points: [], end: null };
+    const r = this.fs.model.predictPath(st), last = r.points[r.points.length - 1];
+    const R = FLIGHT_WORLD.planetRadius, high = last && Math.hypot(last.x, last.y) - R >= FLIGHT_WORLD.earthEscapeAltitude * .98;
+    return { points: r.points, end: r.impact ? 'caida' : r.completeOrbit ? 'orbita' : high ? 'escape' : 'orbita' };
+  }
   // Inclinar hacia la dirección de avance con la tecla D (derecha en pantalla)
   input(inp) { return { ...inp, y: -inp.y }; }
   // Motores que empujan ahora (los de la etapa de vuelo que arde)
@@ -45,6 +61,7 @@ export class Ascent {
     }
     if (st.result === 'failure' && !this.fall) { if (st.failure === 'crashed') return this.crash(b); if (!this.failed) { this.failed = true; this.event = 'fallo'; this.fall = st.failure !== 'escaped'; } }
     if (st.result === 'success' && !this.orbit) { this.orbit = true; this.event = 'orbita'; }
+    const T = this.track, q = st.position; if (!T.length || st.time - T.t >= .5) { T.push({ x: q.x, y: q.y }); T.t = st.time; }
     b.vx = b.vy = b.vz = 0; b.sleep = 0;
     // Lo que no es el cohete se queda atrás: no le empujan sus motores y el aire lo frena más
     const V = st.speed, h = st.horizontalVelocity, v = st.verticalVelocity, dir = V > 1e-4 ? [h * D[0] / V, v / V, h * D[2] / V] : [0, 0, 0];
