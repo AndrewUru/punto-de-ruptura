@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Punto de ruptura</title>
-<meta name="claude:search" content="Simulador 3D de destrucción y vuelo en el navegador. Eliges una nave espacial, un caza o un cohete (genérico, Falcon 9 o Soyuz), hechos de miles de piezas unidas entre sí, y los rompes con misiles, cañón, láser, asteroides, reentrada o caída, o los pilotas con joystick y acelerador entre rocas y asteroides. Cámara lenta, rebobinado, separación de etapas y estado de cada componente. Juego de físicas tipo sandbox con Three.js.">
+<meta name="claude:search" content="Simulador 3D de destrucción y vuelo en el navegador. Eliges una nave espacial, un caza o un cohete (genérico, Falcon 9 o Soyuz), hechos de miles de piezas unidas entre sí, y los rompes con misiles, cañón, láser, asteroides, reentrada o caída, o los pilotas con joystick y acelerador entre rocas y asteroides. Los cohetes despegan de la plataforma y suben hasta la órbita con el modelo de vuelo de Last Loop. Cámara lenta, rebobinado, separación de etapas y estado de cada componente. Juego de físicas tipo sandbox con Three.js.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=B612:wght@400;700&display=swap">
 <style>
@@ -64,6 +64,8 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
 .hud{display:grid;gap:8px;justify-items:stretch}
 .hn{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;text-align:center;font-size:12px;color:var(--dim)}
 .hn b{display:block;font-size:20px;color:#fff;font-variant-numeric:tabular-nums;white-space:nowrap}
+.hm{font-size:13px;line-height:1.35;text-align:center;color:#dfe4ea;min-height:2.7em;text-wrap:balance}
+.hm b{color:#fff}
 .stage{background:var(--or);color:#140500;font-weight:700;font-size:14px}
 @media(max-width:420px){.stick{width:108px;height:108px}.thr{width:50px;height:108px}.hn{grid-template-columns:1fr;gap:2px}.hn b{font-size:17px}.fly{gap:6px}}
 .acts button{border:1px solid var(--line);font-size:14px;padding:0 4px}
@@ -103,7 +105,7 @@ dialog h2{font-size:20px;margin:0 0 10px}
     <div class="tools" id="tools"></div>
     <div class="fly" id="fly" hidden>
       <div class="stickw"><div class="stick" id="stick" aria-label="Joystick de dirección"><i id="knob"></i></div><span id="lS">Morro y alabeo</span></div>
-      <div class="hud"><div class="hn"><span><b id="hV">0</b>km/h</span><span><b id="hA">0 m</b>altura</span><span><b id="hT">0 %</b>empuje</span></div><button id="bS" class="stage" hidden>Separar aceleradores</button></div>
+      <div class="hud"><div class="hn"><span><b id="hV">0</b>km/h</span><span><b id="hA">0 m</b>altura</span><span><b id="hT">0 %</b>empuje</span></div><div class="hm" id="hM" hidden aria-live="polite"></div><button id="bS" class="stage" hidden>Separar aceleradores</button></div>
       <div class="stickw"><div class="thr" id="thr" tabindex="0" role="slider" aria-label="Empuje"><i id="thrF"></i></div><span>Empuje</span></div>
     </div>
     <div class="sl" id="sl">
@@ -492,12 +494,25 @@ function rocketPilot(R) {
   for (let i = R.stages.length - 1; i > 0; i--) { const S = R.stages[i]; stages.push({ label: 'Separar ' + S.name.toLowerCase(), parts: stageParts(S), out: 0, back: -2.2, spin: .15, at: S.interstage ? S.interstage.z1 : S.prof[S.prof.length - 1][0] }); }
   stages.push({ label: 'Abrir cofia', parts: ['Cofia'], shell: true, out: 2.4, back: .6, spin: .6, at: z + .2 });
   const { bottom, top } = bounds(R);
-  return { seat: ['Satélite', [0, 0, z + .75]], model: 'rocket', A: R.accel || 17, rate: [.5, .5, .8], stick: 'yaw', cam: 'orbit', dist: 30 * (top - bottom) / 12.27, eng, ctl: eng.map(e => e[0]), noz, stages };
+  return { seat: ['Satélite', [0, 0, z + .75]], model: 'rocket', A: R.accel || 17, rate: [.5, .5, .8], stick: 'yaw', cam: 'orbit', dist: 30 * (top - bottom) / 12.27, eng, ctl: eng.map(e => e[0]), noz, stages, flight: rocketFlight(R) };
+}
+// Lo que necesita el ascenso (ascent.js): los datos de vuelo y, para cada etapa de vuelo, de abajo arriba,
+// los motores que la empujan. Al despegar arden los aceleradores y los motores de la etapa más baja.
+function rocketFlight(R) {
+  if (!R.flight) return null;
+  const B = R.boosters, low = [...R.stages].reverse(), burn = [];
+  if (B) burn.push([...B.names, low[0].engines.name]);
+  for (const S of low) burn.push([S.engines.name]);
+  return { ...R.flight, burn };
 }
 
 // El cohete genérico de siempre: dos etapas, dos aceleradores y aletas de rejilla
+// flight: masa, combustible, empuje/peso y etapas de abajo arriba, con el formato de Last Loop (src/flight/Staging.js)
 const COHETE = {
   name: 'Cohete',
+  // Misma configuración que el Ariane 5 (dos aceleradores y dos etapas), con sus números de Last Loop
+  flight: { stats: { mass: 70, fuel: 190, fuelUse: 2, twr: 1.7, controlAuthority: .15, dragReduction: .2, width: 2 },
+    stages: [{ name: 'Aceleradores', kind: 'boosters', fuel: .45, dry: .35, time: 30 }, { name: 'Primera etapa', kind: 'core', fuel: .4, dry: .25, time: 35, twr: 1 }, { name: 'Segunda etapa', kind: 'upper', fuel: .15, dry: .1, time: 45, twr: .8 }] },
   fairing: [[4.3, .86], [5.1, .86], [5.75, .7], [6.3, .42], [6.62, .16], [6.72, .02]],
   stages: [
     { name: 'Segunda etapa', prof: [[2.1, .75], [4, .75], [4.3, .86]], skin: [[2.1, 4.3, W, 2]], frames: [2.3, .42, 4.2],
@@ -514,6 +529,8 @@ const COHETE = {
 // Falcon 9: largo y estrecho, nueve motores, aletas de rejilla y patas para volver a tierra
 const FALCON9 = {
   name: 'Falcon 9',
+  flight: { stats: { mass: 55, fuel: 190, fuelUse: 1.7, twr: 2, controlAuthority: .3, dragReduction: .3, width: 1 },
+    stages: [{ name: 'Primera etapa', kind: 'core', fuel: .72, dry: .5, time: 35 }, { name: 'Segunda etapa', kind: 'upper', fuel: .28, dry: .15, time: 50, twr: .9 }] },
   fairing: [[4.55, .62], [5.25, .62], [5.95, .52], [6.6, .33], [7.05, .13], [7.2, .02]],
   stages: [
     { name: 'Segunda etapa', prof: [[1.9, .45], [4.3, .45], [4.55, .62]],
@@ -530,6 +547,8 @@ const FALCON9 = {
 const GREY = 0xc9cec6;
 const SOYUZ = {
   name: 'Soyuz',
+  flight: { stats: { mass: 50, fuel: 120, fuelUse: 1.65, twr: 1.6, controlAuthority: .1, dragReduction: 0, width: 2 },
+    stages: [{ name: 'Bloques laterales', kind: 'boosters', fuel: .38, dry: .3, time: 30 }, { name: 'Etapa central', kind: 'core', fuel: .42, dry: .3, time: 30, twr: 1.1 }, { name: 'Tercera etapa', kind: 'upper', fuel: .2, dry: .15, time: 35, twr: .9 }] },
   fairing: [[4.95, .55], [5.65, .55], [6.25, .46], [6.8, .3], [7.15, .12], [7.28, .02]],
   stages: [
     { name: 'Tercera etapa', prof: [[3.1, .4], [4.7, .4], [4.95, .55]], col: GREY,
@@ -859,7 +878,7 @@ class Pilot {
     this.P = P; this.seat = near(P(spec.seat[0]), spec.seat[1]);
     this.tot = new Int32Array(names.length); for (let i = 0; i < sim.n; i++) this.tot[sim.part[i]]++; this.cnt = new Int32Array(names.length);
     this.eng = spec.eng.map(([n, w]) => [P(n), w]); this.ctl = spec.ctl.map(P); this.wings = (spec.wings || []).map(P);
-    this.noz = spec.noz.map(([n, p, s]) => ({ i: near(P(n), p), p, s }));
+    this.noz = spec.noz.map(([n, p, s]) => ({ i: near(P(n), p), p, s, pt: P(n) }));
     const b = sim.bodies[sim.body[this.seat]]; this.Fs = this.eng.reduce((a, e) => a + e[1], 0); this.F0 = spec.A * b.m / this.Fs; this.n0 = b.sh.length;
     this.thr = 0; this.stage = 0; this.b = b; this.F = 1; this.alive = true; this.speed = 0;
   }
@@ -867,10 +886,12 @@ class Pilot {
     const s = this.sim, sp = this.spec, b = s.bodies[s.body[this.seat]]; if (!b) return;
     if (b !== this.b) { this.b.pilot = false; this.b = b; } b.pilot = true;
     const c = this.cnt; c.fill(0); for (const i of b.sh) c[s.part[i]]++;
-    const fr = p => c[p] / Math.max(1, this.tot[p]);
+    const fr = p => this.fr(p);
     this.alive = b.sh.length >= Math.min(60, this.n0 * .03);
     let F = 0; if (this.alive) for (const [p, w] of this.eng) { const f = fr(p); if (f > .3) F += w * f; }
     let au = 0; for (const p of this.ctl) au += fr(p); au = .25 + .75 * au / this.ctl.length; this.F = F / this.Fs;
+    // En el ascenso a órbita el modelo de vuelo mueve el cohete; aquí solo se gira
+    if (this.ascent?.on) { if (this.ascent.step(dt, b)) this.turn(dt, this.ascent.input(inp), b, au, 0, 0); return; }
     const G = s.env.ground ? 7 : 0, a = this.thr * F * this.F0 / b.m;
     if (b.held) { if (a > G * 1.03) b.held = false; else { b.wx = b.wy = b.wz = 0; this.speed = 0; return; } }
     if (this.alive && (this.thr > 0 || inp.p || inp.r || inp.y || sp.model === 'hover')) b.sleep = 0;
@@ -883,14 +904,21 @@ class Pilot {
     else { const k = Math.min(1, Math.hypot(...v) / 30) * .12; v[0] *= Math.exp(-dt * k); v[1] *= Math.exp(-dt * k); v[2] -= .0004 * v[2] * Math.abs(v[2]) * dt; }
     const W = qrot(b, ...v); b.vx = W[0]; b.vy = W[1]; b.vz = W[2];
     if (sp.model === 'hover' && G && this.alive) { const h = Math.min(1, this.F / .7); b.vy += G * h * dt; b.vy *= Math.exp(-dt * .9); }
-    const w = qinv(b, b.wx, b.wy, b.wz);
-    if (this.alive) {
-      const R = sp.rate, t = [-inp.p * R[0], -inp.y * R[1], inp.r * R[2]], k = Math.min(1, dt * 3.5 * au);
-      for (let i = 0; i < 3; i++) w[i] += (t[i] - w[i]) * k;
-      if (this.wings.length === 2 && G) w[2] += (fr(this.wings[0]) - fr(this.wings[1])) * Math.max(0, v[2]) * .05 * dt; // un ala perdida hace alabear
-    }
-    const Wv = qrot(b, ...w); b.wx = Wv[0]; b.wy = Wv[1]; b.wz = Wv[2]; s.cap(b); this.speed = Math.hypot(b.vx, b.vy, b.vz);
+    this.turn(dt, inp, b, au, v[2], G); this.speed = Math.hypot(b.vx, b.vy, b.vz);
   }
+  // Mandos de giro: la autoridad (au) baja con las superficies de control perdidas
+  turn(dt, inp, b, au, vf, G) {
+    const w = qinv(b, b.wx, b.wy, b.wz), fr = p => this.fr(p);
+    if (this.alive) {
+      const R = this.spec.rate, t = [-inp.p * R[0], -inp.y * R[1], inp.r * R[2]], k = Math.min(1, dt * 3.5 * au);
+      for (let i = 0; i < 3; i++) w[i] += (t[i] - w[i]) * k;
+      if (this.wings.length === 2 && G) w[2] += (fr(this.wings[0]) - fr(this.wings[1])) * Math.max(0, vf) * .05 * dt; // un ala perdida hace alabear
+    }
+    const Wv = qrot(b, ...w); b.wx = Wv[0]; b.wy = Wv[1]; b.wz = Wv[2]; this.sim.cap(b);
+  }
+  fr(p) { return this.cnt[p] / Math.max(1, this.tot[p]); } // parte de cada pieza que sigue unida a la cabina
+  // Empuje disponible (0..1) de un grupo de motores: los que han perdido más del 70 % de sus fragmentos no empujan
+  power(ids) { if (!this.alive || !ids.length) return 0; let f = 0; for (const p of ids) { const x = this.fr(p); if (x > .3) f += x; } return f / ids.length; }
   // Separación de etapas del cohete: corta los enlaces entre las piezas del paso y el resto, y empuja lo que se suelta.
   // Cada paso: { label, parts, shell (solo la piel), out (empuje hacia fuera), back (a lo largo del eje), spin, at (z de las chispas) }
   separate() {
@@ -908,6 +936,1044 @@ class Pilot {
 }
 return { Sim, qrot, qinv, Pilot, SPEC };
 })();
+const { buildStages } = (() => {
+// Copiado sin cambios de Last Loop (src/game/systems/Staging.js).
+// Turns a rocket's stage list into the numbers the flight model uses.
+//
+// A rocket's `stages` (in rockets.js) go from the bottom of the stack to the
+// top; the first one burns first and is the first to be dropped. Each takes:
+//   fuel   share of the rocket's total fuel
+//   dry    share of its empty mass (the rest is the payload, never dropped)
+//   twr    thrust-to-weight at its ignition, against everything still
+//          attached; the first stage uses the rocket's liftoff twr instead
+//   time   seconds the stage burns at full throttle. This is what limits a
+//          stage in this world (thrust is generous), so it decides how far
+//          each stage gets you; without it the rocket's burn rate is used
+// Without a list the rocket is a single stage, as before staging existed.
+
+const GRAVITY = 0.196;
+const FUEL_BURN_SCALE = 1.1;
+const MAX_FUEL_MASS_FACTOR = 0.16;
+
+function clamp(value, min, max) {
+  return Math.min(Math.max(value, min), max);
+}
+
+function getFuelMassFactor(stats) {
+  return stats.fuel > 0 ? clamp((stats.mass * 0.54) / Math.max(stats.fuel, 1), 0.06, MAX_FUEL_MASS_FACTOR) : 0;
+}
+
+function buildStages(stats, defs = null) {
+  const fuelMassFactor = getFuelMassFactor(stats);
+  const totalDry = Math.max(1, stats.mass - stats.fuel * fuelMassFactor);
+  const baseBurn = Math.max(0.2, (stats.fuelUse || 0) * FUEL_BURN_SCALE);
+  const list = defs && defs.length ? defs : [{ fuel: 1, dry: 0 }];
+
+  const stages = list.map((def) => ({
+    name: def.name || "Etapa",
+    kind: def.kind || "core",
+    fuel: stats.fuel * def.fuel,
+    dry: totalDry * (def.dry || 0),
+    burnRate: def.time ? (stats.fuel * def.fuel) / def.time : baseBurn,
+    twr: def.twr,
+    thrust: 0,
+  }));
+  const payloadDry = Math.max(0.5, totalDry * (1 - list.reduce((sum, def) => sum + (def.dry || 0), 0)));
+
+  // Thrust from each stage's ignition twr against the full stack above it.
+  stages.forEach((stage, index) => {
+    const stackMass =
+      payloadDry + stages.slice(index).reduce((sum, s) => sum + s.dry + s.fuel * fuelMassFactor, 0);
+    const twr = index === 0 ? stats.twr || 0 : stage.twr ?? 1;
+    stage.thrust = twr * GRAVITY * stackMass;
+  });
+
+  return { stages, payloadDry, fuelMassFactor };
+}
+return { buildStages };
+})();
+const { FLIGHT_PHASES, getPhaseLabel, FlightPhaseController } = (() => {
+// Copiado sin cambios de Last Loop (src/game/systems/FlightPhaseController.js).
+const FLIGHT_PHASES = {
+  PAD: "pad",
+  ASCENT: "ascent",
+  ORBIT_PUSH: "orbit_push",
+  ORBIT: "orbit",
+  RAISE: "raise",
+  ESCAPE_BURN: "escape_burn",
+  REENTRY: "reentry",
+  CRASHED: "crashed",
+  ESCAPED: "escaped",
+  NO_FUEL: "no_fuel",
+};
+
+const PHASE_LABELS = {
+  [FLIGHT_PHASES.PAD]: "En la plataforma",
+  [FLIGHT_PHASES.ASCENT]: "Ascenso",
+  [FLIGHT_PHASES.ORBIT_PUSH]: "Inserción orbital",
+  [FLIGHT_PHASES.ORBIT]: "En órbita",
+  [FLIGHT_PHASES.RAISE]: "Hacia la órbita alta",
+  [FLIGHT_PHASES.ESCAPE_BURN]: "Inyección lunar",
+  [FLIGHT_PHASES.REENTRY]: "Reentrada",
+  [FLIGHT_PHASES.CRASHED]: "Estrellado",
+  [FLIGHT_PHASES.ESCAPED]: "Perdido en el espacio",
+  [FLIGHT_PHASES.NO_FUEL]: "Sin combustible",
+};
+
+function getPhaseLabel(phaseId) {
+  return PHASE_LABELS[phaseId] || PHASE_LABELS[FLIGHT_PHASES.PAD];
+}
+
+class FlightPhaseController {
+  update(state, dt, world) {
+    if (state.result) {
+      return state;
+    }
+
+    const altitude = state.altitude;
+    const horizontalSpeed = Math.abs(state.horizontalVelocity);
+    const verticalSpeed = state.verticalVelocity;
+
+    if (state.launched && altitude <= 0 && state.time > 1) {
+      const impactSpeed = Math.max(state.speed, Math.abs(verticalSpeed));
+      const landingTilt = Math.abs((state.localOrientation * 180) / Math.PI + 90);
+
+      if (
+        impactSpeed > world.safeLandingSpeed ||
+        horizontalSpeed > world.safeLandingHorizontalSpeed ||
+        landingTilt > world.safeLandingAngle
+      ) {
+        return this.fail(
+          state,
+          FLIGHT_PHASES.CRASHED,
+          state.peakAltitude >= world.reentryMinPeak
+            ? "La reentrada fue demasiado rápida. Enciende el motor apuntando hacia arriba para frenar antes del suelo."
+            : "El cohete cayó antes de entrar en órbita. Sigue la flecha: sube recto y luego gira hacia la derecha.",
+        );
+      }
+
+      Object.assign(state, {
+        altitude: 0,
+        downrange: 0,
+        horizontalVelocity: 0,
+        verticalVelocity: 0,
+        localOrientation: -Math.PI / 2,
+        angularVelocity: 0,
+        launched: false,
+        insertionStarted: false,
+        orbitHoldTime: 0,
+        peakAltitude: 0,
+        reentryHeat: 0,
+      });
+      return this.setPhase(state, FLIGHT_PHASES.PAD);
+    }
+
+    state.pathAngle =
+      (Math.atan2(Math.abs(verticalSpeed), Math.max(horizontalSpeed, 0.001)) * 180) / Math.PI;
+    const phases = state.missionPhases || [{ type: "orbit" }];
+    const goal = phases[state.missionPhase] || phases[0];
+    const lastPhase = state.missionPhase >= phases.length - 1;
+
+    // orbitWindow: the current phase's goal is met right now; holding it for
+    // a moment locks the phase. cutEngineCue: the engine can rest.
+    if (goal.type === "orbit") {
+      state.orbitWindow =
+        altitude >= world.orbitMinAltitude &&
+        altitude < world.earthEscapeAltitude - 40 &&
+        horizontalSpeed >= world.orbitTargetHorizontalSpeed * world.orbitSpeedRatio &&
+        state.pathAngle <= world.orbitMaxPathAngle;
+      // Enough orbital speed and a shallow path that coasts into the orbit
+      // band: the pilot can let go of the engine and glide the rest of the way.
+      state.cutEngineCue =
+        horizontalSpeed >= world.orbitTargetHorizontalSpeed &&
+        state.pathAngle <= world.orbitMaxPathAngle &&
+        (altitude >= world.orbitMinAltitude || verticalSpeed > 0);
+    } else if (goal.type === "raise") {
+      state.orbitWindow =
+        Math.abs(altitude - goal.altitude) <= world.raiseTolerance &&
+        Math.abs(verticalSpeed) <= world.raiseMaxClimb &&
+        horizontalSpeed >= world.orbitTargetHorizontalSpeed * world.orbitSpeedRatio;
+      state.cutEngineCue = state.phaseCoast;
+    } else {
+      state.orbitWindow = horizontalSpeed >= goal.speed;
+      state.cutEngineCue = state.phaseCoast;
+    }
+
+    state.orbitHoldTime = state.orbitWindow
+      ? state.orbitHoldTime + dt
+      : Math.max(0, state.orbitHoldTime - dt * 2);
+
+    if (state.orbitHoldTime >= world.orbitLockDuration) {
+      if (!lastPhase) {
+        // On to the next phase of the mission.
+        state.missionPhase += 1;
+        state.orbitHoldTime = 0;
+        state.outOfFuelTime = 0;
+        state.phaseAdvancedAt = state.time;
+        return this.setPhase(state, this.getFlightPhaseFor(phases[state.missionPhase]));
+      }
+      return this.succeed(state, goal);
+    }
+
+    if (altitude >= world.earthEscapeAltitude) {
+      if (goal.type === "escape") {
+        return this.succeed(state, goal);
+      }
+      return this.fail(
+        state,
+        FLIGHT_PHASES.ESCAPED,
+        "Subiste demasiado y el cohete se perdió en el espacio. Gira antes para ganar velocidad lateral en vez de altura.",
+      );
+    }
+
+    // Out of fuel means every attached stage is dry; an empty stage with a
+    // full one above it only needs separating.
+    const fuelLeft = state.totalFuel ?? state.fuelRemaining;
+    if (state.launched && fuelLeft <= 0.01 && !state.orbitWindow && !this.isCoastingIn(state, goal, world)) {
+      state.outOfFuelTime += dt;
+      const inOrbit = state.missionPhase > 0;
+      if (state.outOfFuelTime > world.outOfFuelGraceTime && (inOrbit || verticalSpeed < 0)) {
+        return this.fail(
+          state,
+          FLIGHT_PHASES.NO_FUEL,
+          inOrbit
+            ? "Te quedaste sin combustible antes de terminar la misión. Separa las etapas a tiempo y no gastes de más."
+            : "Se acabó el combustible antes de alcanzar la velocidad orbital. Separa cada etapa en cuanto se vacíe.",
+        );
+      }
+    } else {
+      state.outOfFuelTime = 0;
+    }
+
+    if (state.time >= world.missionTimeout) {
+      return this.fail(state, FLIGHT_PHASES.NO_FUEL, "Se acabó el tiempo de la misión.");
+    }
+
+    if (!state.launched) {
+      return this.setPhase(state, FLIGHT_PHASES.PAD);
+    }
+
+    if (
+      altitude < world.atmosphereHeight &&
+      verticalSpeed < 0 &&
+      state.peakAltitude >= world.reentryMinPeak
+    ) {
+      return this.setPhase(state, FLIGHT_PHASES.REENTRY);
+    }
+
+    if (state.missionPhase > 0) {
+      return this.setPhase(state, this.getFlightPhaseFor(goal));
+    }
+
+    return this.setPhase(
+      state,
+      altitude < world.atmosphereHeight && !state.insertionStarted
+        ? FLIGHT_PHASES.ASCENT
+        : FLIGHT_PHASES.ORBIT_PUSH,
+    );
+  }
+
+  // Heading for the high orbit at a good pace needs no more fuel: the thrusters
+  // take care of the arrival.
+  isCoastingIn(state, goal, world) {
+    if (goal.type !== "raise") return false;
+    if (Math.abs(state.horizontalVelocity) < world.orbitTargetHorizontalSpeed * world.orbitSpeedRatio) return false;
+    const distance = goal.altitude - state.altitude;
+    return Math.abs(distance) <= world.raiseCapture || state.verticalVelocity * Math.sign(distance) > 0.15;
+  }
+
+  getFlightPhaseFor(goal) {
+    return goal.type === "raise" ? FLIGHT_PHASES.RAISE : goal.type === "escape" ? FLIGHT_PHASES.ESCAPE_BURN : FLIGHT_PHASES.ORBIT_PUSH;
+  }
+
+  succeed(state, goal) {
+    state.orbitAchieved = true;
+    state.result = "success";
+    if (goal.type === "raise") {
+      state.finalOrbitAltitude = goal.altitude;
+      state.reason = `¡Órbita alta alcanzada a ${goal.altitude} km! Misión completada.`;
+    } else if (goal.type === "escape") {
+      state.escaping = true;
+      state.reason = "¡Rumbo a la Luna! La última etapa te ha lanzado fuera de la órbita.";
+    } else {
+      state.reason = "¡Órbita estable! El cohete ya no cae: gira alrededor del planeta.";
+    }
+    return this.setPhase(state, FLIGHT_PHASES.ORBIT);
+  }
+
+  setPhase(state, phaseId) {
+    state.phaseId = phaseId;
+    state.phase = getPhaseLabel(phaseId);
+    return state;
+  }
+
+  fail(state, phaseId, reason) {
+    state.result = "failure";
+    state.failure = phaseId;
+    state.reason = reason;
+    return this.setPhase(state, phaseId);
+  }
+}
+return { FLIGHT_PHASES, getPhaseLabel, FlightPhaseController };
+})();
+const { FLIGHT_WORLD, FLIGHT_TARGETS, FlightModel } = (() => {
+// Copiado sin cambios de Last Loop (src/game/systems/FlightModel.js).
+
+
+
+function clamp(value, min, max) {
+  return Math.min(Math.max(value, min), max);
+}
+
+function degToRad(degrees) {
+  return (degrees * Math.PI) / 180;
+}
+
+function angleDifference(target, current) {
+  let delta = target - current;
+
+  while (delta > Math.PI) {
+    delta -= Math.PI * 2;
+  }
+  while (delta < -Math.PI) {
+    delta += Math.PI * 2;
+  }
+
+  return delta;
+}
+
+const FLIGHT_WORLD = {
+  planetRadius: 260,
+  atmosphereHeight: 110,
+  orbitMinAltitude: 170,
+  targetOrbitAltitude: 220,
+  earthEscapeAltitude: 430,
+  // Lateral speed at which the rocket stops falling. Gravity fades out as the
+  // rocket approaches it, so "go sideways fast enough" is the whole orbit rule.
+  orbitTargetHorizontalSpeed: 6,
+  orbitSpeedRatio: 0.96,
+  // Flight path must be within this many degrees of level to lock the orbit.
+  orbitMaxPathAngle: 15,
+  orbitLockDuration: 1.5,
+  guidanceStartAltitude: 2,
+  guidanceAltitude: 190,
+  guidanceGain: 0.3,
+  guidanceGravityFloor: 0.05,
+  turnProfileAltitude: 150,
+  turnProfileEndPitch: 10,
+  missionTimeout: 600,
+  // Raising the orbit: how close to the target altitude (km) and how still
+  // (km/s of climb) the rocket must be to lock it.
+  raiseTolerance: 15,
+  raiseMaxClimb: 0.4,
+  // The pilot only has to push towards the high orbit and let go: the engine
+  // can rest once the rocket closes in at raiseCruise (km/s), until it slows
+  // below raiseCruiseMin or overshoots raiseCruiseMax. Within raiseCapture
+  // (km), with the engine off, the thrusters brake it (km/s2) onto the orbit.
+  raiseCruise: 3,
+  raiseCruiseMin: 2.3,
+  raiseCruiseMax: 5,
+  raiseCapture: 45,
+  raiseThrusters: 0.3,
+  // Seconds the engines run against the hold-down clamps before liftoff.
+  // Letting go of the thrust on the pad starts the count again.
+  holdDownTime: 0.7,
+  gravity: 0.196,
+  fuelBurnScale: 1.1,
+  fuelMassFactor: 0.16,
+  // Degrees per second while a steer key is held. The rocket holds its
+  // heading as soon as the key is released.
+  baseTurnRate: 34,
+  turnResponse: 7,
+  dragBase: 0.006,
+  dragWidthPenalty: 0.0025,
+  safeLandingSpeed: 0.46,
+  safeLandingHorizontalSpeed: 0.26,
+  safeLandingAngle: 16,
+  outOfFuelGraceTime: 1.5,
+  // A fall counts as a reentry once the rocket has climbed at least this high.
+  reentryMinPeak: 40,
+  // Speed (km/s) at which falling through thick air reaches full heating.
+  reentryHeatSpeed: 2.2,
+};
+
+const FLIGHT_TARGETS = {
+  altitude: FLIGHT_WORLD.targetOrbitAltitude,
+  orbitalVelocity: FLIGHT_WORLD.orbitTargetHorizontalSpeed,
+};
+
+class FlightModel {
+  // options.wind: strength of the gusts that push the nose around in the
+  // atmosphere (radians per second at sea level); windPhase varies them.
+  // options.stages: the rocket's stage list (see Staging.js).
+  // options.phases: the mission, in order; the first is always reaching orbit.
+  //   { type: "orbit" } | { type: "raise", altitude } | { type: "escape", speed }
+  constructor(stats, options = {}) {
+    this.stats = stats;
+    this.wind = options.wind || 0;
+    this.windPhase = options.windPhase || 0;
+    const { stages, payloadDry, fuelMassFactor } = buildStages(stats, options.stages);
+    this.stages = stages;
+    this.payloadDry = payloadDry;
+    this.fuelMassFactor = fuelMassFactor;
+    this.phases = options.phases && options.phases.length ? options.phases : [{ type: "orbit" }];
+    this.turnRate = degToRad(
+      FLIGHT_WORLD.baseTurnRate * (1 + (stats.controlAuthority || 0) * 2),
+    );
+    this.dragCoefficient =
+      (FLIGHT_WORLD.dragBase +
+        Math.max(0, (stats.width || 1) - 1) * FLIGHT_WORLD.dragWidthPenalty) *
+      (1 - clamp(stats.dragReduction || 0, 0, 0.5));
+    this.maxPitchUp = degToRad(-170);
+    this.maxPitchDown = degToRad(30);
+    // In orbit the nose may point down too, to stop a climb.
+    this.maxPitchDownInOrbit = degToRad(120);
+  }
+
+  createInitialState() {
+    const state = {
+      downrange: 0,
+      altitude: 0,
+      horizontalVelocity: 0,
+      verticalVelocity: 0,
+      position: { x: 0, y: -FLIGHT_WORLD.planetRadius },
+      velocity: { x: 0, y: 0 },
+      radius: FLIGHT_WORLD.planetRadius,
+      speed: 0,
+      // Fuel in the burning stage; the others keep theirs in stageFuel.
+      fuelRemaining: this.stages[0].fuel,
+      stage: 0,
+      stageCount: this.stages.length,
+      stageFuel: this.stages.map((stage) => stage.fuel),
+      stageCapacity: this.stages[0].fuel,
+      totalFuel: this.stats.fuel,
+      separationCue: false,
+      separations: 0,
+      lastSeparation: null,
+      missionPhase: 0,
+      missionPhases: this.phases,
+      phaseCoast: false,
+      time: 0,
+      localOrientation: -Math.PI / 2,
+      orientation: -Math.PI / 2,
+      angularVelocity: 0,
+      throttle: 0,
+      steerInput: 0,
+      guidanceAngle: -Math.PI / 2,
+      guidanceError: 0,
+      insertionStarted: false,
+      engineOn: false,
+      ignitionTime: 0,
+      windGust: 0,
+      launched: false,
+      result: null,
+      failure: null,
+      reason: "",
+      phaseId: FLIGHT_PHASES.PAD,
+      phase: getPhaseLabel(FLIGHT_PHASES.PAD),
+      atmosphereDensity: 1,
+      apoapsis: 0,
+      orbitWindow: false,
+      cutEngineCue: false,
+      pathAngle: 90,
+      orbitHoldTime: 0,
+      orbitAchieved: false,
+      outOfFuelTime: 0,
+      currentG: 1,
+      peakAltitude: 0,
+      reentryHeat: 0,
+    };
+
+    this.syncDerivedState(state);
+    return state;
+  }
+
+  // Payload plus every stage still attached, with the fuel left in each.
+  getCurrentMass(state) {
+    let mass = this.payloadDry;
+    for (let index = state.stage; index < this.stages.length; index += 1) {
+      const fuel = index === state.stage ? state.fuelRemaining : state.stageFuel[index];
+      mass += this.stages[index].dry + fuel * this.fuelMassFactor;
+    }
+    return mass;
+  }
+
+  getStageThrust(state) {
+    return this.stages[state.stage].thrust;
+  }
+
+  getCurrentTwr(state) {
+    const mass = Math.max(this.getCurrentMass(state), 1);
+    return this.getStageThrust(state) / mass / FLIGHT_WORLD.gravity;
+  }
+
+  canSeparate(state) {
+    return state.stage < this.stages.length - 1;
+  }
+
+  // Drops the burning stage (with whatever fuel it still holds) and makes the
+  // next one the burning stage. Returns the index of the dropped stage.
+  separateStage(state) {
+    if (!state.launched || state.result || !this.canSeparate(state)) {
+      return -1;
+    }
+    const dropped = state.stage;
+    state.stageFuel[dropped] = 0;
+    state.stage += 1;
+    state.fuelRemaining = state.stageFuel[state.stage];
+    state.stageCapacity = this.stages[state.stage].fuel;
+    state.separations += 1;
+    state.lastSeparation = { stage: dropped, time: state.time };
+    this.syncStageState(state);
+    return dropped;
+  }
+
+  syncStageState(state) {
+    state.stageFuel[state.stage] = state.fuelRemaining;
+    let total = 0;
+    for (let index = state.stage; index < this.stages.length; index += 1) {
+      total += state.stageFuel[index];
+    }
+    state.totalFuel = total;
+    state.separationCue = this.canSeparate(state) && state.fuelRemaining <= 0.01;
+  }
+
+  getEffectiveGravity(horizontalVelocity) {
+    const ratio = horizontalVelocity / FLIGHT_WORLD.orbitTargetHorizontalSpeed;
+    return FLIGHT_WORLD.gravity * Math.max(0, 1 - ratio * ratio);
+  }
+
+  estimateCoastApoapsis(state) {
+    if (state.verticalVelocity <= 0) {
+      return state.altitude;
+    }
+
+    const gravity = this.getEffectiveGravity(state.horizontalVelocity);
+    if (gravity <= 0.001) {
+      return FLIGHT_WORLD.earthEscapeAltitude;
+    }
+
+    return Math.min(
+      FLIGHT_WORLD.earthEscapeAltitude,
+      state.altitude + (state.verticalVelocity * state.verticalVelocity) / (2 * gravity),
+    );
+  }
+
+  // Heading the HUD arrow asks the pilot to hold, as a local orientation
+  // (-90 deg is straight up, 0 deg is level flight towards orbit).
+  // Picks the climb rate that would coast up to the guidance altitude and
+  // tilts the thrust so only the vertical share needed for it goes up;
+  // everything else becomes orbital speed. A pitch cap that drops with
+  // altitude keeps the turn gradual instead of "straight up, then sideways".
+  getGuidanceTarget(state) {
+    const world = FLIGHT_WORLD;
+
+    if (!state.launched || state.altitude < world.guidanceStartAltitude) {
+      return degToRad(-90);
+    }
+    if (state.missionPhase > 0) {
+      return this.getPhaseGuidance(state);
+    }
+
+    const altitudeError = world.guidanceAltitude - state.altitude;
+    const gravity = Math.max(this.getEffectiveGravity(state.horizontalVelocity), 0);
+    const desiredClimb =
+      altitudeError >= 0
+        ? Math.sqrt((gravity + world.guidanceGravityFloor) * altitudeError)
+        : Math.max(-0.3, altitudeError / 20);
+    const mass = Math.max(this.getCurrentMass(state), 1);
+    const stage = state.fuelRemaining <= 0.01 && this.canSeparate(state) ? state.stage + 1 : state.stage;
+    const thrustAcceleration = Math.max(this.stages[stage].thrust / mass, 0.01);
+    const verticalNeed =
+      gravity + (desiredClimb - state.verticalVelocity) * world.guidanceGain;
+    const turnProgress = clamp(state.altitude / world.turnProfileAltitude, 0, 1);
+    const pitchCap = degToRad(90 - (90 - world.turnProfileEndPitch) * Math.pow(turnProgress, 0.75));
+    const pitch = Math.min(
+      Math.asin(clamp(verticalNeed / thrustAcceleration, -0.5, 1)),
+      pitchCap,
+    );
+    return -pitch;
+  }
+
+  // After orbit: steer the thrust towards the velocity change the phase needs.
+  // raise: head for the target altitude, keeping orbital speed; the thrusters
+  // do the stopping. escape: speed up prograde. When nothing is needed the
+  // pilot is told to coast (phaseCoast). The burn starts and ends at different
+  // speeds, so the instruction never flickers.
+  getPhaseGuidance(state) {
+    const phase = this.phases[state.missionPhase];
+    const orbitSpeed = FLIGHT_WORLD.orbitTargetHorizontalSpeed;
+    const lateral = Math.abs(state.horizontalVelocity);
+    let ex = Math.max(0, orbitSpeed * 1.01 - lateral);
+    let ey = 0;
+    if (phase.type === "raise") {
+      if (state.phaseCoast && lateral >= orbitSpeed * 0.985) ex = 0;
+      const distance = phase.altitude - state.altitude;
+      if (Math.abs(distance) > FLIGHT_WORLD.raiseCapture) {
+        const towards = Math.sign(distance);
+        const closing = state.verticalVelocity * towards;
+        const { raiseCruise, raiseCruiseMin, raiseCruiseMax } = FLIGHT_WORLD;
+        if (closing < (state.phaseCoast ? raiseCruiseMin : raiseCruise) || closing > raiseCruiseMax) {
+          ey = (raiseCruise * 1.15 - closing) * towards;
+        }
+      }
+    } else if (phase.type === "escape") {
+      ex = Math.max(0, phase.speed * 1.02 - Math.abs(state.horizontalVelocity));
+    }
+    state.phaseCoast = Math.hypot(ex, ey) < 0.05;
+    if (state.phaseCoast) {
+      return 0;
+    }
+    // Rockets always fly towards +x (the guidance turns them right), so 0 is
+    // prograde, -90 deg straight up and +90 deg straight down.
+    return Math.atan2(-ey, ex);
+  }
+
+  updateGuidance(state, dt) {
+    const target = this.getGuidanceTarget(state);
+    state.guidanceAngle +=
+      angleDifference(target, state.guidanceAngle) * Math.min(1, dt * 2.5);
+    state.guidanceError = angleDifference(state.guidanceAngle, state.localOrientation);
+  }
+
+  updateOrientation(state, dt) {
+    const targetRate = state.steerInput * this.turnRate;
+    state.angularVelocity +=
+      (targetRate - state.angularVelocity) *
+      Math.min(1, dt * FLIGHT_WORLD.turnResponse);
+    const maxPitchDown = state.missionPhase > 0 ? this.maxPitchDownInOrbit : this.maxPitchDown;
+    state.localOrientation = clamp(
+      state.localOrientation + state.angularVelocity * dt,
+      this.maxPitchUp,
+      maxPitchDown,
+    );
+
+    if (
+      (state.localOrientation === this.maxPitchUp && state.angularVelocity < 0) ||
+      (state.localOrientation === maxPitchDown && state.angularVelocity > 0)
+    ) {
+      state.angularVelocity = 0;
+    }
+  }
+
+  // Gusts turn the rocket while the air is thick; the pilot steers against them.
+  applyWind(state, dt) {
+    if (this.wind <= 0) {
+      return;
+    }
+    const time = state.time + this.windPhase;
+    state.windGust =
+      this.wind * state.atmosphereDensity * (Math.sin(time * 0.9) + 0.6 * Math.sin(time * 2.3 + 1.3));
+    state.localOrientation = clamp(
+      state.localOrientation + state.windGust * dt,
+      this.maxPitchUp,
+      this.maxPitchDown,
+    );
+  }
+
+  buildWorldPose(altitude, downrange, localOrientation, horizontalVelocity, verticalVelocity) {
+    const radius = FLIGHT_WORLD.planetRadius + Math.max(altitude, 0);
+    const arcAngle = downrange / Math.max(radius, FLIGHT_WORLD.planetRadius);
+    const radialUnit = {
+      x: Math.sin(arcAngle),
+      y: -Math.cos(arcAngle),
+    };
+    const tangentUnit = {
+      x: Math.cos(arcAngle),
+      y: Math.sin(arcAngle),
+    };
+
+    return {
+      radius,
+      arcAngle,
+      position: {
+        x: radialUnit.x * radius,
+        y: radialUnit.y * radius,
+      },
+      velocity: {
+        x: tangentUnit.x * horizontalVelocity + radialUnit.x * verticalVelocity,
+        y: tangentUnit.y * horizontalVelocity + radialUnit.y * verticalVelocity,
+      },
+      orientation: localOrientation + arcAngle,
+    };
+  }
+
+  syncDerivedState(state) {
+    this.syncStageState(state);
+    const pose = this.buildWorldPose(
+      state.altitude,
+      state.downrange,
+      state.localOrientation,
+      state.horizontalVelocity,
+      state.verticalVelocity,
+    );
+
+    state.position = pose.position;
+    state.velocity = pose.velocity;
+    state.orientation = pose.orientation;
+    state.arcAngle = pose.arcAngle;
+    state.radius = pose.radius;
+    state.speed = Math.hypot(state.horizontalVelocity, state.verticalVelocity);
+    state.apoapsis = this.estimateCoastApoapsis(state);
+    return state;
+  }
+
+  step(state, dt, controls = {}) {
+    if (state.orbitAchieved) {
+      state.time += dt;
+      return this.updateStableOrbit(state, dt);
+    }
+
+    if (state.result) {
+      return state;
+    }
+
+    state.time += dt;
+    if (controls.separate) {
+      this.separateStage(state);
+    }
+    state.engineOn = Boolean(controls.engineOn) && state.fuelRemaining > 0.01;
+    state.throttle = state.engineOn ? clamp(controls.throttle ?? 1, 0, 1) : 0;
+    state.steerInput = state.launched ? clamp(controls.steer ?? 0, -1, 1) : 0;
+
+    if (!state.launched) {
+      state.ignitionTime = state.throttle > 0 ? state.ignitionTime + dt : 0;
+      if (
+        state.ignitionTime >= FLIGHT_WORLD.holdDownTime &&
+        this.getCurrentTwr(state) * state.throttle > 1
+      ) {
+        state.launched = true;
+      }
+    }
+
+    state.atmosphereDensity = clamp(1 - state.altitude / FLIGHT_WORLD.atmosphereHeight, 0, 1);
+    this.updateGuidance(state, dt);
+
+    if (!state.launched) {
+      state.currentG = 1;
+      return this.syncDerivedState(state);
+    }
+
+    this.updateOrientation(state, dt);
+    this.applyWind(state, dt);
+
+    const throttle = state.throttle;
+    if (throttle > 0) {
+      state.fuelRemaining = Math.max(0, state.fuelRemaining - this.stages[state.stage].burnRate * throttle * dt);
+    }
+
+    const mass = Math.max(this.getCurrentMass(state), 1);
+    const thrustAcceleration = throttle > 0 ? (this.getStageThrust(state) * throttle) / mass : 0;
+    const thrust = {
+      x: Math.cos(state.localOrientation) * thrustAcceleration,
+      y: -Math.sin(state.localOrientation) * thrustAcceleration,
+    };
+    const drag = this.getDrag(state.horizontalVelocity, state.verticalVelocity, state.atmosphereDensity);
+    const gravity = this.getEffectiveGravity(state.horizontalVelocity);
+
+    state.horizontalVelocity += (thrust.x - drag.x) * dt;
+    state.verticalVelocity += (thrust.y - gravity - drag.y) * dt;
+    this.applyRaiseThrusters(state, dt);
+    state.downrange += state.horizontalVelocity * dt;
+    state.altitude = Math.max(0, state.altitude + state.verticalVelocity * dt);
+    state.atmosphereDensity = clamp(1 - state.altitude / FLIGHT_WORLD.atmosphereHeight, 0, 1);
+    state.currentG = clamp(
+      Math.hypot(thrust.x - drag.x, thrust.y - drag.y) / FLIGHT_WORLD.gravity,
+      0,
+      9.9,
+    );
+    state.peakAltitude = Math.max(state.peakAltitude, state.altitude);
+    this.updateReentryHeat(state, dt);
+
+    return this.syncDerivedState(state);
+  }
+
+  // Near the high orbit, with the engine off and orbital speed, small thrusters
+  // settle the rocket on it.
+  applyRaiseThrusters(state, dt) {
+    const world = FLIGHT_WORLD;
+    const phase = this.phases[state.missionPhase];
+    if (phase.type !== "raise" || state.throttle > 0) return;
+    if (Math.abs(state.horizontalVelocity) < world.orbitTargetHorizontalSpeed * world.orbitSpeedRatio) return;
+    const distance = phase.altitude - state.altitude;
+    if (Math.abs(distance) > world.raiseCapture) return;
+    const wanted =
+      Math.sign(distance) * Math.min(world.raiseCruise, Math.sqrt(2 * world.raiseThrusters * Math.abs(distance)));
+    const change = world.raiseThrusters * dt;
+    state.verticalVelocity += clamp(wanted - state.verticalVelocity, -change, change);
+  }
+
+  // 0..1 glow of the air compressed in front of a rocket falling fast through
+  // the atmosphere. It builds up and cools down smoothly rather than flicker.
+  updateReentryHeat(state, dt) {
+    const world = FLIGHT_WORLD;
+    const speed = Math.hypot(state.horizontalVelocity, state.verticalVelocity);
+    const falling = state.verticalVelocity < -0.1 && state.peakAltitude >= world.reentryMinPeak;
+    // Heating peaks in the upper-middle atmosphere: thin air at the top,
+    // and by the bottom drag has already slowed the rocket.
+    const air = Math.sin(Math.PI * clamp(state.atmosphereDensity, 0, 1) ** 0.7);
+    const target = falling
+      ? clamp((speed - 0.5) / (world.reentryHeatSpeed - 0.5), 0, 1) * clamp(air * 1.4, 0, 1)
+      : 0;
+    const rate = target > state.reentryHeat ? 1.6 : 0.9;
+    state.reentryHeat += (target - state.reentryHeat) * Math.min(1, dt * rate);
+  }
+
+  getDrag(horizontalVelocity, verticalVelocity, atmosphereDensity) {
+    const speed = Math.hypot(horizontalVelocity, verticalVelocity);
+    if (speed <= 0) {
+      return { x: 0, y: 0 };
+    }
+
+    const strength = speed * speed * this.dragCoefficient * atmosphereDensity;
+    return {
+      x: (horizontalVelocity / speed) * strength,
+      y: (verticalVelocity / speed) * strength,
+    };
+  }
+
+  // After the orbit locks the vehicle glides onto the target orbit so the
+  // camera can pull back for the victory shot.
+  updateStableOrbit(state, dt) {
+    if (state.escaping) {
+      // Bound for the Moon: keep going, out and away from the planet.
+      state.engineOn = false;
+      state.throttle = 0;
+      state.verticalVelocity += (1.2 - state.verticalVelocity) * Math.min(1, dt);
+      state.altitude += state.verticalVelocity * dt;
+      state.downrange += state.horizontalVelocity * dt;
+      state.angularVelocity = 0;
+      state.currentG = 0;
+      state.atmosphereDensity = 0;
+      return this.syncDerivedState(state);
+    }
+    const targetAltitude = state.finalOrbitAltitude ?? FLIGHT_WORLD.targetOrbitAltitude;
+    const targetVelocity = FLIGHT_TARGETS.orbitalVelocity * Math.sign(state.horizontalVelocity || 1);
+
+    state.engineOn = false;
+    state.throttle = 0;
+    state.altitude += (targetAltitude - state.altitude) * Math.min(1, dt * 0.8);
+    state.horizontalVelocity += (targetVelocity - state.horizontalVelocity) * Math.min(1, dt * 0.8);
+    state.verticalVelocity *= Math.max(0, 1 - dt * 2.4);
+    state.downrange += state.horizontalVelocity * dt;
+    const prograde = state.horizontalVelocity >= 0 ? 0 : -Math.PI;
+    state.localOrientation += angleDifference(prograde, state.localOrientation) * Math.min(1, dt * 1.4);
+    state.angularVelocity = 0;
+    state.currentG = 0;
+    state.atmosphereDensity = 0;
+
+    return this.syncDerivedState(state);
+  }
+
+  predictStableOrbit(state) {
+    const radius = FLIGHT_WORLD.planetRadius + (state.finalOrbitAltitude ?? FLIGHT_WORLD.targetOrbitAltitude);
+    const points = [];
+    const count = 192;
+
+    for (let index = 0; index <= count; index += 1) {
+      const angle = (Math.PI * 2 * index) / count;
+      points.push({ x: Math.sin(angle) * radius, y: -Math.cos(angle) * radius });
+    }
+
+    return { points, completeOrbit: true, impact: false };
+  }
+
+  // Where the rocket goes if the engine is cut right now.
+  predictPath(state) {
+    if (!state.launched) {
+      return { points: [], completeOrbit: false, impact: false };
+    }
+
+    if (state.orbitAchieved) {
+      return this.predictStableOrbit(state);
+    }
+
+    const step = 0.5;
+    const steps = 720;
+    const predicted = {
+      altitude: state.altitude,
+      downrange: state.downrange,
+      horizontalVelocity: state.horizontalVelocity,
+      verticalVelocity: state.verticalVelocity,
+    };
+    const points = [];
+    let impact = false;
+
+    for (let index = 0; index < steps; index += 1) {
+      const density = clamp(1 - predicted.altitude / FLIGHT_WORLD.atmosphereHeight, 0, 1);
+      const drag = this.getDrag(predicted.horizontalVelocity, predicted.verticalVelocity, density);
+      const gravity = this.getEffectiveGravity(predicted.horizontalVelocity);
+
+      predicted.horizontalVelocity -= drag.x * step;
+      predicted.verticalVelocity -= (gravity + drag.y) * step;
+      predicted.downrange += predicted.horizontalVelocity * step;
+      predicted.altitude += predicted.verticalVelocity * step;
+
+      if (index % 4 === 0) {
+        const radius = FLIGHT_WORLD.planetRadius + Math.max(predicted.altitude, 0);
+        const arcAngle = predicted.downrange / radius;
+        points.push({ x: Math.sin(arcAngle) * radius, y: -Math.cos(arcAngle) * radius });
+      }
+
+      if (predicted.altitude <= 0) {
+        impact = true;
+        break;
+      }
+      if (
+        predicted.altitude >= FLIGHT_WORLD.earthEscapeAltitude ||
+        Math.abs(predicted.downrange - state.downrange) >
+          Math.PI * 2 * (FLIGHT_WORLD.planetRadius + predicted.altitude)
+      ) {
+        break;
+      }
+    }
+
+    return { points, completeOrbit: false, impact };
+  }
+}
+return { FLIGHT_WORLD, FLIGHT_TARGETS, FlightModel };
+})();
+const { FlightSimulator } = (() => {
+// Copiado sin cambios de Last Loop (src/game/systems/FlightSimulator.js).
+
+
+
+
+
+const STEP = 1 / 120;
+// Do not simulate a whole background-tab pause when the browser resumes.
+const MAX_FRAME_SECONDS = 0.25;
+
+class FlightSimulator {
+  constructor(stats, options = {}) {
+    this.model = new FlightModel(stats, options);
+    this.phaseController = new FlightPhaseController();
+    this.state = this.model.createInitialState();
+    this.accumulator = 0;
+    this.pendingSeparation = false;
+  }
+
+  update(delta, controls = {}) {
+    if (!Number.isFinite(delta) || delta <= 0) return this.state;
+    this.accumulator += Math.min(delta / 1000, MAX_FRAME_SECONDS);
+    this.pendingSeparation ||= Boolean(controls.separate);
+    const stepControls = { ...controls, separate: false };
+    while (this.accumulator + 1e-10 >= STEP) {
+      // Separation is an impulse, not a held control: consume it once even
+      // when a render frame contains several physics steps.
+      stepControls.separate = this.pendingSeparation;
+      this.pendingSeparation = false;
+      const previousResult = this.state.result;
+      this.state = this.model.step(this.state, STEP, stepControls);
+      this.state = this.phaseController.update(this.state, STEP, FLIGHT_WORLD);
+      this.accumulator = Math.max(0, this.accumulator - STEP);
+      if (!previousResult && this.state.result) {
+        // Let the scene record the exact finish time before orbit animation.
+        this.accumulator = 0;
+        break;
+      }
+    }
+    return this.state;
+  }
+
+  predictPath(state = this.state) {
+    return this.model.predictPath(state);
+  }
+}
+return { FlightSimulator };
+})();
+const { Ascent, KM } = (() => {
+// ---------- Ascenso a órbita: el modelo de vuelo de Last Loop y la simulación de piezas, juntos ----------
+// El modelo de vuelo (src/flight) decide altitud, velocidad, combustible y si llegas a la órbita.
+// La simulación de piezas se ocupa del cohete y de lo que se suelta, en un sistema de referencia que viaja
+// con él: el cohete se queda donde está y el suelo, el humo y las etapas sueltas se mueven a su alrededor.
+
+
+
+const KM = 100; // unidades de la escena por kilómetro, para todo lo que se ve pasar
+const DEBRIS_DRAG = 8; // lo que frena el aire a una etapa suelta frente al cohete entero, que es aerodinámico
+const MAX_CRASH = 90; // velocidad (unidades/s) con la que el cohete llega al suelo al estrellarse
+
+class Ascent {
+  // dr: dirección de avance (horizontal) del lanzamiento, en coordenadas de la escena
+  constructor(sim, pilot, flight, dr = [1, 0, 0]) {
+    this.sim = sim; this.pilot = pilot; this.flight = flight; this.dr = dr;
+    this.fs = new FlightSimulator(flight.stats, { stages: flight.stages, phases: [{ type: 'orbit' }] });
+    // La orientación la da el cohete en 3D; las ráfagas de viento, de momento, no
+    const m = this.fs.model; m.updateOrientation = st => { st.localOrientation = this.att; st.angularVelocity = 0; }; m.applyWind = () => {};
+    const P = n => pilot.P(n); this.burnIds = flight.burn.map(l => l.map(P));
+    this.drops = flight.stages.length - 1; // separaciones que sueltan una etapa de vuelo; la última abre la cofia
+    this.on = true; this.launched = false; this.att = -Math.PI / 2; this.burn = 0; this.flow = [0, 0, 0]; this.event = null; this.fall = false;
+  }
+  get st() { return this.fs.state; }
+  // Inclinar hacia la dirección de avance con la tecla D (derecha en pantalla)
+  input(inp) { return { ...inp, y: -inp.y }; }
+  // Motores que empujan ahora (los de la etapa de vuelo que arde)
+  burning() { return this.burnIds[Math.min(this.st.stage, this.burnIds.length - 1)]; }
+  // Un paso de la simulación de piezas. Devuelve true si el cohete puede girar.
+  step(dt, b) {
+    const s = this.sim, st = this.st, p = this.pilot, D = this.dr, m = this.fs.model;
+    const n = qrot(b, 0, 0, 1), up = n[1], fwd = n[0] * D[0] + n[2] * D[2];
+    this.att = -Math.atan2(up, fwd);
+    // Empuje: el que dan los motores que siguen enteros, y solo la parte que apunta dentro del plano del lanzamiento
+    const k = p.power(this.burning()) * Math.min(1, Math.hypot(up, fwd)), thr = p.alive ? p.thr : 0;
+    if (this.fall) this.ballistic(dt);
+    else this.fs.update(dt * 1000, { engineOn: thr > .01 && k > .05, throttle: thr * k });
+    this.burn = st.engineOn ? thr : 0;
+    if (!st.launched) {
+      if (this.launched) { this.launched = false; s.env = { ...s.env, ground: true }; } // posado de nuevo
+      b.held = true; b.wx = b.wy = b.wz = 0; b.vx = b.vy = b.vz = 0; return false;
+    }
+    if (!this.launched) { // suelta las abrazaderas: desde aquí el suelo se aleja y no hay gravedad en el marco del cohete
+      this.launched = true; this.event = 'despegue'; s.env = { ...s.env, ground: false };
+      for (const B of s.bodies) B.held = false;
+    }
+    if (st.result === 'failure' && !this.fall) { if (st.failure === 'crashed') return this.crash(b); if (!this.failed) { this.failed = true; this.event = 'fallo'; this.fall = st.failure !== 'escaped'; } }
+    if (st.result === 'success' && !this.orbit) { this.orbit = true; this.event = 'orbita'; }
+    b.vx = b.vy = b.vz = 0; b.sleep = 0;
+    // Lo que no es el cohete se queda atrás: no le empujan sus motores y el aire lo frena más
+    const V = st.speed, h = st.horizontalVelocity, v = st.verticalVelocity, dir = V > 1e-4 ? [h * D[0] / V, v / V, h * D[2] / V] : [0, 0, 0];
+    const aT = st.throttle > 0 ? m.getStageThrust(st) * st.throttle / Math.max(m.getCurrentMass(st), 1) : 0, aD = DEBRIS_DRAG * m.dragCoefficient * st.atmosphereDensity * V * V;
+    const f = Math.min(150, V * KM); this.flow = dir.map(x => -x * f); this.accel = aT;
+    for (const B of s.bodies) {
+      if (B === b) continue; const d = aD / (1 + Math.sqrt(B.sh.length) * .05);
+      B.vx -= (n[0] * aT + dir[0] * d) * KM * dt; B.vy -= (n[1] * aT + dir[1] * d) * KM * dt; B.vz -= (n[2] * aT + dir[2] * d) * KM * dt; B.sleep = 0; s.cap(B);
+    }
+    // Al caer deprisa por la atmósfera la piel se calienta y se rompe (la reentrada de la simulación)
+    s.entry = st.reentryHeat > .05 ? st.reentryHeat * 1.2 : 0; if (s.entry) s.env.flow = this.flow.map(x => x / (f || 1));
+    return p.alive;
+  }
+  // Tras un fallo que no es choque (sin combustible, por ejemplo) el cohete sigue cayendo hasta el suelo
+  ballistic(dt) {
+    const st = this.st, m = this.fs.model; st.time += dt;
+    const g = m.getEffectiveGravity(st.horizontalVelocity), dr = m.getDrag(st.horizontalVelocity, st.verticalVelocity, st.atmosphereDensity);
+    st.engineOn = false; st.throttle = 0; st.horizontalVelocity -= dr.x * dt; st.verticalVelocity -= (g + dr.y) * dt;
+    st.downrange += st.horizontalVelocity * dt; st.altitude = Math.max(0, st.altitude + st.verticalVelocity * dt);
+    st.atmosphereDensity = Math.min(1, Math.max(0, 1 - st.altitude / 110)); m.updateReentryHeat(st, dt); m.syncDerivedState(st);
+    if (st.altitude <= 0) { st.failure = 'crashed'; this.fall = false; }
+  }
+  // Choque contra el suelo: se vuelve al marco del suelo y la simulación de piezas hace el resto
+  crash(b) {
+    const s = this.sim, st = this.st, D = this.dr; this.on = false; this.event = 'choque'; s.entry = 0;
+    s.env = { ...s.env, ground: true, flow: [0, 0, -1] };
+    let low = 1e9; for (const i of b.sh) low = Math.min(low, s.w[i * 3 + 1]); if (low < .2) b.py += .2 - low;
+    let v = [st.horizontalVelocity * D[0] * KM, Math.min(st.verticalVelocity, -.2) * KM, st.horizontalVelocity * D[2] * KM]; const l = Math.hypot(...v);
+    if (l > MAX_CRASH) v = v.map(x => x * MAX_CRASH / l);
+    for (const B of s.bodies) { B.vx += v[0]; B.vy += v[1]; B.vz += v[2]; B.held = false; B.sleep = 0; }
+    this.pilot.thr = 0; return false;
+  }
+  // Separación: suelta las piezas en 3D y, si es una etapa de vuelo, también en el modelo de vuelo
+  separate() {
+    const st = this.st, m = this.fs.model, p = this.pilot, drop = p.stage < this.drops;
+    if (!st.launched || this.fall) return null;
+    if (drop && !st.result && !m.canSeparate(st)) return null;
+    const at = p.separate(); if (at && drop && !st.result) m.separateStage(st);
+    return at;
+  }
+}
+return { Ascent, KM };
+})();
+
 
 
 
@@ -947,23 +2013,48 @@ const ENV = {
 };
 const pm = new THREE.PMREMGenerator(renderer), starGeo = new THREE.BufferGeometry();
 { const p = [], c = []; for (let i = 0; i < 1800; i++) { const v = new THREE.Vector3().randomDirection(); if (v.y < -.12) continue; p.push(v.x * 600, v.y * 600, v.z * 600); const b = Math.pow(Math.random(), 4) * 1.6 + .12, t = Math.random(); c.push(b * (1 - t * .2), b * .95, b * (.8 + t * .3)); } starGeo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); starGeo.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); }
-const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ size: 1.7, sizeAttenuation: false, vertexColors: true, depthWrite: false })); scene.add(stars);
+const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ size: 1.7, sizeAttenuation: false, vertexColors: true, depthWrite: false, transparent: true })); scene.add(stars);
 const baked = {};
+const skyMat = (sky, S, u = {}) => new THREE.ShaderMaterial({ side: THREE.BackSide, uniforms: { S: { value: S }, K: { value: 40 }, ...u }, vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: `varying vec3 d;uniform vec3 S;uniform float K;${NOISE}${sky}void main(){vec3 n=normalize(d);vec3 c=sky(n);float s=dot(n,S);c+=K*smoothstep(.9993,.9998,s)*vec3(1.,.95,.85)+K*.012*pow(max(0.,s),500.);gl_FragColor=vec4(c,1.);}` });
+// Cielo del ascenso: el azul se apaga al subir y la Tierra (con el radio del planeta de Last Loop, 260 km) se curva
+// bajo el cohete. H es la altitud en km y A el ángulo recorrido alrededor del planeta. Se repinta en un cubo pequeño.
+const ASKY = `uniform float H,A;vec3 sky(vec3 d){float R=260.,h=max(H,.003),dn=clamp(1.-H/110.,0.,1.),at=pow(dn,1.6);
+    float dip=sqrt(max(0.,1.-pow(R/(R+h),2.))),e=max(0.,d.y+dip);
+    vec3 zen=vec3(.12,.29,.58)*pow(dn,3.),hor=mix(vec3(.1,.28,.8)*.8,vec3(.78,.72,.64),pow(dn,2.5))*smoothstep(0.,.45,dn);
+    vec3 day=mix(hor,zen,pow(min(1.,e*(1.+2.5*(1.-dn))),.45));day+=vec3(1.,.7,.4)*pow(max(0.,dot(d,S)),9.)*.35*at;
+    vec3 sp=vec3(.0015,.002,.004);float m=pow(max(0.,1.-abs(dot(d,normalize(vec3(.5,.75,.2))))),6.);sp+=m*fbm(d*5.)*vec3(.03,.028,.045);vec3 c=sp*(1.-at)+day;
+    vec3 C=vec3(0.,-(R+h)/R,0.);float b=dot(d,C),q=b*b-dot(C,C)+1.,al=sqrt(max(0.,dot(C,C)-b*b)),rim=b>0.?exp(-abs(al-1.)*34.):0.;
+    c+=rim*vec3(.12,.38,1.)*1.1*(1.-at)*max(.06,dot(normalize(d-C*.6),S)+.5);
+    if(q>0.&&b>0.){vec3 p=d*(b-sqrt(q))-C,n=normalize(p);float ca=cos(A),sa=sin(A);n=vec3(ca*n.x+sa*n.y,-sa*n.x+ca*n.y,n.z);
+      float l=max(0.,dot(n,S)+.12),land=smoothstep(.45,.52,fbm(n*3.4+3.)),sand=smoothstep(.3,.06,acos(clamp(n.y,-1.,1.)));
+      vec3 g=mix(vec3(.006,.03,.085),mix(vec3(.05,.075,.03),vec3(.2,.14,.075),fbm(n*9.)),max(land,sand));g=mix(g,vec3(.5,.41,.32)*(.8+.4*fbm(n*40.)),sand*.85);
+      float cl=smoothstep(.46,.74,fbm(n*6.+fbm(n*11.)*1.3))*smoothstep(3.,8.,H);g=mix(g,vec3(.82),cl*.9);g*=l*1.15;
+      float f=pow(1.-max(0.,dot(normalize(p),-d)),3.);g=mix(g,vec3(.22,.5,1.)*l,f*.75*(1.-at));g=mix(g,hor*l,min(1.,at*(.25+.6*f)));
+      c=mix(c+rim*vec3(.12,.38,1.)*(1.-at),g,smoothstep(0.,.0022,q));}
+    return c;}`;
+const live = { sz: phone ? 256 : 512, H: -1, A: 0, n: 0 };
+function liveSky(H, A) {
+  if (!live.rt) { live.rt = new THREE.WebGLCubeRenderTarget(live.sz, { type: THREE.HalfFloatType, generateMipmaps: false, minFilter: THREE.LinearFilter }); live.cc = new THREE.CubeCamera(.1, 50, live.rt); live.s = new THREE.Scene(); live.m = skyMat(ASKY, new THREE.Vector3(...ENV.desierto.sun).normalize(), { H: { value: 0 }, A: { value: 0 } }); live.s.add(new THREE.Mesh(new THREE.BoxGeometry(10, 10, 10), live.m)); }
+  if (++live.n < 3 && live.H >= 0) return live.rt.texture;
+  if (Math.abs(H - live.H) < Math.max(.02, H * .012) && Math.abs(A - live.A) < .0015) return live.rt.texture;
+  live.n = 0; live.H = H; live.A = A; live.m.uniforms.H.value = H; live.m.uniforms.A.value = A;
+  const tm = renderer.toneMapping; renderer.toneMapping = THREE.NoToneMapping; live.cc.update(renderer, live.s); renderer.toneMapping = tm; return live.rt.texture;
+}
 function bake(k) {
   if (baked[k]) return baked[k]; const E = ENV[k], S = new THREE.Vector3(...E.sun).normalize(), s2 = new THREE.Scene();
-  const mat = sunK => new THREE.ShaderMaterial({ side: THREE.BackSide, uniforms: { S: { value: S }, K: { value: sunK } }, vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: `varying vec3 d;uniform vec3 S;uniform float K;${NOISE}${E.sky}void main(){vec3 n=normalize(d);vec3 c=sky(n);float s=dot(n,S);c+=K*smoothstep(.9993,.9998,s)*vec3(1.,.95,.85)+K*.012*pow(max(0.,s),500.);gl_FragColor=vec4(c,1.);}` });
-  const m = new THREE.Mesh(new THREE.BoxGeometry(10, 10, 10), mat(40)); s2.add(m);
+  const m = new THREE.Mesh(new THREE.BoxGeometry(10, 10, 10), skyMat(E.sky, S)); s2.add(m);
   const size = Math.min(phone ? 1024 : 1536, renderer.capabilities.maxCubemapSize), rt = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType, generateMipmaps: false, minFilter: THREE.LinearFilter });
   const cc = new THREE.CubeCamera(.1, 50, rt), tm = renderer.toneMapping; renderer.toneMapping = THREE.NoToneMapping; cc.update(renderer, s2); renderer.toneMapping = tm;
   return baked[k] = { bg: rt.texture, env: pm.fromCubemap(rt.texture).texture, S };
 }
-// Suelo del campo de pruebas
+// Suelo del campo de pruebas. uO desplaza el dibujo: en el ascenso el cohete se queda quieto y el suelo pasa por debajo
+const groundMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .97, metalness: 0, envMapIntensity: .55, transparent: true }), uO = { value: new THREE.Vector2() };
 const ground = new THREE.Group(); {
-  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .97, metalness: 0, envMapIntensity: .55 });
-  m.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=(modelMatrix*vec4(position,1.)).xyz;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vW;${NOISE}`).replace('#include <color_fragment>', `float r=length(vW.xz);vec3 sand=(.9+.18*ns(vec3(vW.xz*.45,4.)))*mix(vec3(.46,.33,.22),vec3(.64,.5,.36),fbm(vec3(vW.xz*.12,1.)))*(.82+.32*ns(vec3(vW.xz*3.,2.))*smoothstep(90.,10.,length(vW-cameraPosition)));
-    float g=fbm(vec3(vW.xz*.8,5.));vec3 con=vec3(.36,.355,.34)*(.72+.5*g);vec2 j=abs(fract(vW.xz/3.)-.5);con*=1.-.45*smoothstep(.492,.497,max(j.x,j.y));float ring=smoothstep(.12,.08,abs(r-8.2))+smoothstep(.1,.06,abs(r-4.2));con=mix(con,vec3(.75,.2,.05),ring*.75*smoothstep(.3,.6,g+.12));
+  const m = groundMat; // transparente para desvanecerse durante el ascenso; se dibuja la primera para no tapar el humo
+  m.onBeforeCompile = s => { s.uniforms.uO = uO; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=(modelMatrix*vec4(position,1.)).xyz;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vW;uniform vec2 uO;${NOISE}`).replace('#include <color_fragment>', `vec2 X=vW.xz+uO;float r=length(X);vec3 sand=(.9+.18*ns(vec3(X*.45,4.)))*mix(vec3(.46,.33,.22),vec3(.64,.5,.36),fbm(vec3(X*.12,1.)))*(.82+.32*ns(vec3(X*3.,2.))*smoothstep(90.,10.,length(vW-cameraPosition)));
+    float g=fbm(vec3(X*.8,5.));vec3 con=vec3(.36,.355,.34)*(.72+.5*g);vec2 j=abs(fract(X/3.)-.5);con*=1.-.45*smoothstep(.492,.497,max(j.x,j.y));float ring=smoothstep(.12,.08,abs(r-8.2))+smoothstep(.1,.06,abs(r-4.2));con=mix(con,vec3(.75,.2,.05),ring*.75*smoothstep(.3,.6,g+.12));
     diffuseColor.rgb=mix(con,sand,smoothstep(12.6,13.4,r+g*1.2));`); };
-  const f = new THREE.Mesh(new THREE.CircleGeometry(3000, 96).rotateX(-Math.PI / 2), m); f.receiveShadow = true; ground.add(f); scene.add(ground);
+  const f = new THREE.Mesh(new THREE.CircleGeometry(3000, 96).rotateX(-Math.PI / 2), m); f.receiveShadow = true; f.renderOrder = -1; ground.add(f); scene.add(ground);
 }
 const pylon = new THREE.Mesh(new THREE.CylinderGeometry(.16, .34, 1, 12), new THREE.MeshStandardMaterial({ color: 0xd9480f, roughness: .6, metalness: .2 })); pylon.castShadow = pylon.receiveShadow = true; scene.add(pylon);
 
@@ -1053,6 +2144,7 @@ function reset() {
   const E = ENV[cfg.env], b = bake(cfg.env); scene.background = b.bg; scene.environment = b.env; scene.fog = E.ground ? (cfg.mode === 'pilotar' ? new THREE.Fog(0xcdb8a2, 140, 1300) : new THREE.Fog(0xcdb8a2, 60, 260)) : null; stars.visible = !E.ground; ground.visible = E.ground;
   sun.color.set(E.ground ? 0xffe2bd : 0xfff6ea); sun.intensity = E.ground ? 3.4 : 4.2; renderer.toneMappingExposure = E.ground ? .82 : 1; mat.envMapIntensity = E.ground ? .9 : 1.9; bloom.threshold = E.ground ? 1.15 : .95; bloom.strength = E.ground ? .28 : .38;
   const p = normQ(pose()), f = qrot(p, 0, 0, -1); E.flow = f; sim.fuel = cfg.fuel; sim.reset(p, E); smoke.clear(); fire.clear(); rec = []; recDt = .05; recT = 0; rew = null; slowT = 0; shots = []; shake = 0; laserHum(false);
+  ground.position.set(0, 0, 0); uO.value.set(0, 0); groundMat.opacity = 1; ground.visible = E.ground; stars.material.opacity = 1; dustO.set(0, 0, 0);
   for (const m of rocks) scene.remove(m); rocks = []; pylon.visible = E.ground && !isRocket() && cfg.mode !== 'pilotar';
   if (pylon.visible) { let x = 0, z = 0, y = 99, n = 0; sim.anchor.forEach((a, i) => { if (a) { x += sim.w[i * 3]; z += sim.w[i * 3 + 2]; y = Math.min(y, sim.w[i * 3 + 1]); n++; } }); x = sim.main.px; z = sim.main.pz; y = 99; for (let i = 0; i < sim.n; i++) if (Math.hypot(sim.w[i * 3] - x, sim.w[i * 3 + 2] - z) < .7) y = Math.min(y, sim.w[i * 3 + 1]); sim.anchor.fill(0); for (let i = 0; i < sim.n; i++) if (Math.hypot(sim.w[i * 3] - x, sim.w[i * 3 + 2] - z) < .8 && sim.w[i * 3 + 1] < y + .7) sim.anchor[i] = 1; pylon.scale.y = y + .05; pylon.position.set(x, (y + .05) / 2, z); }
   cfg.mode === 'pilotar' ? startPilot() : stopPilot();
@@ -1074,7 +2166,7 @@ function slowmo() { if (cfg.slow) slowT = Math.max(slowT, .9); }
 // ---------- Cámara ----------
 const orb = { a: .75, e: .22, r: 17, ta: .75, te: .22, tr: 17 };
 function fit() { const w = innerWidth, h = innerHeight; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); composer.setPixelRatio(dpr); composer.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); smoke.u.H.value = fire.u.H.value = h * dpr / (2 * Math.tan(cam.fov * Math.PI / 360)); }
-function frameCam() { const k = rocketScale(); if (cfg.mode === 'pilotar') { orb.tr = orb.r = isRocket() ? SPEC[cfg.veh].dist : 17; orb.ta = orb.a = .6; orb.te = orb.e = .18; chase.a = chase.e = 0; return; } const p = innerWidth / innerHeight, wide = isRocket() && ENV[cfg.env].ground; orb.tr = orb.r = wide ? Math.max(25, 15 / p) * k : Math.min(36, Math.max(15.5, 15.5 / Math.min(1.35, p) * 1.1)) * (isRocket() ? Math.max(1, k) : 1); orb.ta = orb.a = cfg.veh === 'caza' ? .95 : 1.2; orb.te = orb.e = ENV[cfg.env].ground ? .13 : .26; followT.set(0, ENV[cfg.env].ground ? (wide ? 5.4 * k : 3.6) : 0, 0); }
+function frameCam() { const k = rocketScale(); if (cfg.mode === 'pilotar') { orb.tr = orb.r = isRocket() ? SPEC[cfg.veh].dist * (pilot?.ascent ? 1.25 : 1) : 17; orb.ta = orb.a = pilot?.ascent ? 0 : .6; orb.te = orb.e = pilot?.ascent ? .1 : .18; chase.a = chase.e = 0; return; } const p = innerWidth / innerHeight, wide = isRocket() && ENV[cfg.env].ground; orb.tr = orb.r = wide ? Math.max(25, 15 / p) * k : Math.min(36, Math.max(15.5, 15.5 / Math.min(1.35, p) * 1.1)) * (isRocket() ? Math.max(1, k) : 1); orb.ta = orb.a = cfg.veh === 'caza' ? .95 : 1.2; orb.te = orb.e = ENV[cfg.env].ground ? .13 : .26; followT.set(0, ENV[cfg.env].ground ? (wide ? 5.4 * k : 3.6) : 0, 0); }
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: phone ? 2 : 4 })), bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), .5, .5, 1);
 composer.addPass(new RenderPass(scene, cam)); composer.addPass(bloom); composer.addPass(new OutputPass());
 
@@ -1126,9 +2218,9 @@ addEventListener('keyup', e => keys.delete(e.key.toLowerCase())); addEventListen
 let pilot = null, obst = [], engS = null; const keys = new Set(), KEYS = ['w', 's', 'a', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', 'control', ' '], stick = { x: 0, y: 0 };
 const chase = { a: 0, e: 0, f: new THREE.Vector3(0, 0, 1), u: new THREE.Vector3(0, 1, 0) }, chaseOn = () => pilot && pilot.spec.cam === 'chase' && pilot.alive;
 const engL = new THREE.PointLight(0xff8a3a, 0, 30, 1.8); scene.add(engL);
-const dust = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([...Array(1800)].map(() => (Math.random() - .5) * 80), 3)), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { C: { value: cam.position } },
-  vertexShader: 'uniform vec3 C;varying float a;void main(){vec3 p=mod(position-C+40.,80.)-40.+C;vec4 m=viewMatrix*vec4(p,1.);a=smoothstep(40.,8.,-m.z);gl_Position=projectionMatrix*m;gl_PointSize=2.;}', fragmentShader: 'varying float a;void main(){gl_FragColor=vec4(vec3(.8,.85,1.),a*.55);}' }));
-dust.frustumCulled = false; dust.visible = false; scene.add(dust);
+const dust = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([...Array(1800)].map(() => (Math.random() - .5) * 80), 3)), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { C: { value: cam.position }, O: { value: new THREE.Vector3() }, K: { value: 1 } },
+  vertexShader: 'uniform vec3 C,O;uniform float K;varying float a;void main(){vec3 p=mod(position+O-C+40.,80.)-40.+C;vec4 m=viewMatrix*vec4(p,1.);a=smoothstep(40.,8.,-m.z)*K;gl_Position=projectionMatrix*m;gl_PointSize=2.;}', fragmentShader: 'varying float a;void main(){gl_FragColor=vec4(vec3(.8,.85,1.),a*.55);}' }));
+dust.frustumCulled = false; dust.visible = false; scene.add(dust); const dustO = dust.material.uniforms.O.value;
 function input() {
   const K = k => keys.has(k) ? 1 : 0, st = pilot.spec.stick === 'yaw';
   const p = Math.max(-1, Math.min(1, stick.y + K('s') + K('arrowdown') - K('w') - K('arrowup'))), x = Math.max(-1, Math.min(1, stick.x + K('d') + K('arrowright') - K('a') - K('arrowleft'))), z = K('e') - K('q');
@@ -1136,33 +2228,39 @@ function input() {
 }
 function startPilot() {
   stopPilot(); const g = ENV[cfg.env].ground, b = sim.main; pilot = new Pilot(sim, SPEC[cfg.veh]); sim.ctrl = dt => pilot.step(dt, input());
+  // En el campo de pruebas los cohetes despegan de verdad, hasta la órbita
+  if (isRocket() && g && pilot.spec.flight) { pilot.ascent = new Ascent(sim, pilot, pilot.spec.flight); bake('orbita'); live.H = -1; }
   if (!isRocket() || !g) b.held = false;
   if (cfg.veh === 'caza') { const f = qrot(b, 0, 0, 1), v = g ? 32 : 6; b.vx = f[0] * v; b.vy = f[1] * v; b.vz = f[2] * v; pilot.thr = g ? .7 : .3; }
   let sd = 99; const R = () => (sd = sd * 16807 % 2147483647) / 2147483647;
-  for (let i = 0; i < (g ? 46 : 64); i++) { // rocas en el desierto, asteroides en órbita
+  for (let i = 0; i < (pilot.ascent ? 0 : g ? 46 : 64); i++) { // rocas en el desierto, asteroides en órbita
     const a = R() * 6.283, d = g ? 40 + R() * 420 : 28 + R() * 330, r = g ? 1.2 + R() * R() * 7 : 1.5 + R() * R() * 11;
     const p = g ? [Math.cos(a) * d, r * .55, Math.sin(a) * d] : (() => { const v = new THREE.Vector3(R() - .5, R() - .5, R() - .5).normalize().multiplyScalar(d); return [v.x, v.y, v.z]; })();
     const o = sim.rock(p, [0, 0, 0], r, true), m = new THREE.Mesh(rockGeo, rockMat); m.scale.set(r, r * (g ? .7 + R() * .4 : 1), r * (.8 + R() * .4)); m.rotation.set(R() * 6, R() * 6, R() * 6); m.position.set(...p); m.castShadow = m.receiveShadow = true; m.userData = o; scene.add(m); rocks.push(m);
   }
   dust.visible = !g; $('hint').style.opacity = 1; used = true;
+  const kb = matchMedia('(hover:hover)').matches;
+  if (pilot.ascent) return say((kb ? 'Mayús sube el empuje y Ctrl lo baja. ' : 'La barra de la derecha es el empuje. ') + 'Despega y sigue las indicaciones hasta la órbita.', true);
   const tip = isRocket() ? (g ? 'Sube el empuje para despegar. ' : '') + 'Espacio o el botón separan las etapas.' : cfg.veh === 'caza' ? (g ? 'Por debajo de 90 km/h el caza entra en pérdida. ' : '') + 'Esquiva los ' + (g ? 'peñascos.' : 'asteroides.') : (g ? 'La nave flota sola; inclínala y acelera para moverte.' : 'En el vacío no hay rozamiento: para frenar, date la vuelta.');
-  say((matchMedia('(hover:hover)').matches ? 'W/S morro, A/D ' + (isRocket() ? 'giro' : 'alabeo') + ', Q/E ' + (isRocket() ? 'alabeo' : 'guiñada') + ', Mayús/Ctrl empuje. ' : 'Joystick para dirigir, barra de la derecha para el empuje. ') + tip);
+  say((kb ? 'W/S morro, A/D ' + (isRocket() ? 'giro' : 'alabeo') + ', Q/E ' + (isRocket() ? 'alabeo' : 'guiñada') + ', Mayús/Ctrl empuje. ' : 'Joystick para dirigir, barra de la derecha para el empuje. ') + tip);
 }
 function stopPilot() { pilot = null; if (sim) sim.ctrl = null; dust.visible = false; engL.intensity = 0; keys.clear(); if (engS) { try { engS.n.stop(); } catch { } engS = null; } }
-function stage() { if (!pilot || paused) return; const p = pilot.separate(); if (!p) return; sparks(p, 50, 5); for (let i = 0; i < 16; i++) smoke.put(p[0], p[1], p[2], rn(2), rn(2), rn(2), 1.5, 1.2, 1, .8, .8, .8); sound('crash', .5); ui(); }
+function stage() { if (!pilot || paused) return; const a = pilot.ascent?.on && pilot.ascent, p = a ? a.separate() : pilot.separate(); if (!p) { if (a && !a.launched) say('Primero hay que despegar.'); return; } sparks(p, 50, 5); for (let i = 0; i < 16; i++) smoke.put(p[0], p[1], p[2], rn(2), rn(2), rn(2), 1.5, 1.2, 1, .8, .8, .8); sound('crash', .5); ui(); }
 function flight(dt, real) {
   if (!pilot) return; const t = pilot.thr; if (keys.has('shift')) pilot.thr = Math.min(1, t + real * .7); if (keys.has('control')) pilot.thr = Math.max(0, t - real * .7);
-  const on = pilot.alive && pilot.F > 0 && !paused ? pilot.thr * Math.min(1, pilot.F * 2) : 0, g = ENV[cfg.env].ground;
+  const a = pilot.ascent?.on && pilot.ascent, on = paused ? 0 : a ? a.burn : pilot.alive && pilot.F > 0 ? pilot.thr * Math.min(1, pilot.F * 2) : 0, g = ENV[cfg.env].ground;
+  // En el ascenso solo arden los motores de la etapa de vuelo; el humo se lo lleva el aire y se acaba con la atmósfera
+  const lit = a && new Set(a.burning()), dn = a ? a.st.atmosphereDensity : 1, fl = a ? a.flow : [0, 0, 0], gy = ground.position.y, big = a ? 1 + .5 * (1 - dn) : 1;
   if (AC && cfg.snd) { if (!engS) { const n = AC.createBufferSource(), f = AC.createBiquadFilter(), gn = AC.createGain(); n.buffer = nb; n.loop = true; f.type = 'lowpass'; gn.gain.value = 0; n.connect(f).connect(gn).connect(AC.destination); n.start(); engS = { n, f, g: gn }; } engS.g.gain.setTargetAtTime(on ? .03 + .2 * on : 0, AC.currentTime, .08); engS.f.frequency.setTargetAtTime(110 + 800 * on, AC.currentTime, .08); }
   if (!dt || !on) { engL.intensity *= .8; return; }
   let lx = 0, ly = 0, lz = 0, ln = 0;
   for (const z of pilot.noz) {
-    const b = sim.bodies[sim.body[z.i]]; if (b !== pilot.b) continue;
+    const b = sim.bodies[sim.body[z.i]]; if (b !== pilot.b || lit && !lit.has(z.pt)) continue;
     const o = qrot(b, z.p[0] - b.cx, z.p[1] - b.cy, z.p[2] - b.cz), d = qrot(b, 0, 0, -1), q = [b.px + o[0], b.py + o[1], b.pz + o[2]]; lx += q[0]; ly += q[1]; lz += q[2]; ln++;
     const n = Math.ceil((phone ? 1.5 : 3) * on * (z.s > .3 ? 1.5 : 1)), ev = 12 + 16 * on;
-    for (let j = 0; j < n; j++) { const k = Math.random() * dt; fire.put(q[0] - b.vx * k, q[1] - b.vy * k, q[2] - b.vz * k, b.vx + d[0] * ev + rn(1.5), b.vy + d[1] * ev + rn(1.5), b.vz + d[2] * ev + rn(1.5), .12 + .16 * on, z.s * (1 + on), 1, 1, .55, .22); }
-    if (g && isRocket() && Math.random() < on * (phone ? .25 : .5)) { const c = .55 + Math.random() * .25; smoke.put(q[0], q[1], q[2], b.vx * .3 + d[0] * 8 + rn(2), b.vy * .3 + d[1] * 8 + rn(2), b.vz * .3 + d[2] * 8 + rn(2), 3 + Math.random() * 3, 1.2 + Math.random() * 1.5, 1, c, c * .97, c * .94); }
-    if (g && q[1] < 9 && Math.random() < on * .4) { const a = Math.random() * 6.28, v = 6 + Math.random() * 6; smoke.put(q[0], .3, q[2], Math.cos(a) * v, Math.random(), Math.sin(a) * v, 1.5 + Math.random() * 2, 1 + Math.random(), 1, .62, .5, .38); }
+    for (let j = 0; j < n; j++) { const k = Math.random() * dt; fire.put(q[0] - b.vx * k, q[1] - b.vy * k, q[2] - b.vz * k, b.vx + d[0] * ev + rn(1.5), b.vy + d[1] * ev + rn(1.5), b.vz + d[2] * ev + rn(1.5), .12 + .16 * on, z.s * (1 + on) * big, 1, 1, .55, .22); }
+    if (g && isRocket() && Math.random() < on * (phone ? .25 : .5) * dn * dn) { const c = .55 + Math.random() * .25; smoke.put(q[0], q[1], q[2], b.vx * .3 + d[0] * 8 + fl[0] + rn(2), b.vy * .3 + d[1] * 8 + fl[1] + rn(2), b.vz * .3 + d[2] * 8 + fl[2] + rn(2), 3 + Math.random() * 3, 1.2 + Math.random() * 1.5, 1, c, c * .97, c * .94); }
+    if (g && q[1] - gy < 9 && Math.random() < on * .4) { const r = Math.random() * 6.28, v = 6 + Math.random() * 6; smoke.put(q[0], gy + .3, q[2], Math.cos(r) * v + fl[0], Math.random() + fl[1], Math.sin(r) * v + fl[2], 1.5 + Math.random() * 2, 1 + Math.random(), 1, .62, .5, .38); }
   }
   if (ln) { engL.position.set(lx / ln, ly / ln, lz / ln); engL.intensity = 25 + 70 * on; } else engL.intensity *= .8;
 }
@@ -1178,10 +2276,46 @@ function chaseCam(real) {
 }
 function hud() {
   if (!pilot) return; const b = pilot.b, g = ENV[cfg.env].ground;
+  if (pilot.ascent) return ascentHud(pilot.ascent);
   $('hV').textContent = Math.round(pilot.speed * 3.6).toLocaleString('es-ES'); $('hA').textContent = g ? Math.max(0, Math.round(b.py - 1)).toLocaleString('es-ES') + ' m' : '—'; $('hT').textContent = Math.round(pilot.thr * 100) + ' %';
   $('thrF').style.height = pilot.thr * 100 + '%';
   if (!pilot.alive && !pilot.told) { pilot.told = true; say('Sin control: la cabina se ha separado. Pulsa Reiniciar para volver a volar.'); }
   else if (pilot.alive && g && cfg.veh === 'caza' && pilot.speed < 25 && b.py > 3 && fr % 120 === 0) say('Pérdida: acelera o baja el morro.');
+}
+// HUD del ascenso: datos del modelo de vuelo y la instrucción del momento (como en Last Loop)
+// Los textos de Last Loop hablan de su flecha de guía; aquí la guía, de momento, es la instrucción del HUD
+const why = st => (st.reason || '').replace('Sigue la flecha:', 'Sigue las indicaciones:');
+const nf = (v, d = 0) => v.toLocaleString('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d });
+function ascentHud(a) {
+  const st = a.st, H = st.altitude, kb = matchMedia('(hover:hover)').matches, err = st.guidanceError * 180 / Math.PI;
+  $('hV').textContent = nf(Math.round(st.speed * 3600)); $('hA').textContent = H < 1 ? nf(Math.round(H * 1000)) + ' m' : nf(H, H < 100 ? 1 : 0) + ' km';
+  $('hT').textContent = Math.round(pilot.thr * 100) + ' %'; $('thrF').style.height = pilot.thr * 100 + '%';
+  const fuel = st.stageCapacity > 0 ? Math.round(st.fuelRemaining / st.stageCapacity * 100) : 0, name = a.flight.stages[st.stage].name;
+  const cue = !a.on ? (why(st) || 'El cohete se ha estrellado.') + ' Pulsa Reiniciar para volver a intentarlo.'
+    : st.result ? why(st) + (st.result === 'success' ? ' Ya puedes abrir la cofia.' : ' Pulsa Reiniciar para volver a intentarlo.')
+    : !st.launched ? (kb ? 'Mantén Mayús' : 'Sube la barra de empuje') + ' para encender los motores y despegar.'
+    : st.separationCue ? 'Etapa vacía: sepárala' + (kb ? ' con Espacio.' : '.')
+    : st.cutEngineCue ? (st.engineOn ? 'Ya tienes velocidad orbital: apaga el motor' + (kb ? ' (Ctrl).' : '.') : 'Planea hasta la órbita.')
+    : !st.engineOn && st.fuelRemaining > .01 ? 'Enciende el motor' + (kb ? ' (Mayús).' : '.')
+    : err > 6 ? 'Inclina el cohete a la derecha' + (kb ? ' (D) →' : ' →') : err < -6 ? '← Enderézalo' + (kb ? ' (A)' : '') : 'Rumbo correcto: mantén el empuje.';
+  $('hM').innerHTML = `<b>${st.phase}</b> · ${name} · combustible ${fuel} %<br>${cue}`;
+}
+// Ascenso: el suelo se aleja, el cielo se oscurece y la Tierra se curva; las estrellas y las líneas de velocidad aparecen
+function ascentView(real) {
+  const a = pilot?.ascent; if (!a) return; const st = a.st, H = a.on ? st.altitude : 0, t = a.on ? 1 - st.atmosphereDensity : 0, sm = (x, y, v) => Math.min(1, Math.max(0, (v - x) / (y - x)));
+  ground.position.y = -H * KM; if (a.on) uO.value.set(st.downrange * KM * a.dr[0], st.downrange * KM * a.dr[2]); // tras el choque el suelo vuelve a su sitio
+  groundMat.opacity = 1 - sm(3, 8, H); ground.visible = groundMat.opacity > 0;
+  if (scene.fog) { const k = 1 + 60 * sm(4, 20, H); scene.fog.near = 140 * k; scene.fog.far = 1300 * k; }
+  scene.background = H > .05 ? liveSky(H, st.arcAngle || 0) : bake('desierto').bg; scene.environment = bake(t > .6 ? 'orbita' : 'desierto').env;
+  const L = (x, y) => x + (y - x) * t; sun.intensity = L(3.4, 4.2); renderer.toneMappingExposure = L(.82, 1); mat.envMapIntensity = L(.9, 1.9); bloom.threshold = L(1.15, .95); bloom.strength = L(.28, .38);
+  stars.visible = H > 30; stars.material.opacity = sm(30, 80, H);
+  a.dip = .5 * sm(15, 110, H); // la cámara mira más hacia abajo para que se vea el planeta
+  const sp = sm(1.2, 2.5, st.speed) * sm(12, 25, H); dust.visible = a.on && sp > 0; dust.material.uniforms.K.value = sp; dustO.addScaledVector(V3(a.flow), real); dustO.set(dustO.x % 80, dustO.y % 80, dustO.z % 80);
+  const e = a.event; a.event = null; if (!e) return;
+  if (e === 'despegue') say('¡Despegue!');
+  else if (e === 'orbita') { say(why(st), true); orb.tr *= 1.6; }
+  else { say(why(st), true); if (e === 'choque') { slowmo(); shake = 1; } }
+  ui();
 }
 // Joystick y acelerador táctiles
 { const S = $('stick'), kn = $('knob'); let id = null;
@@ -1196,7 +2330,7 @@ function hud() {
 }
 // ---------- Interfaz ----------
 const TS = [.05, .1, .25, .5, 1, 2], TL = ['1/20', '1/10', '1/4', '1/2', 'real', '×2'];
-let sayT = 0; function say(t) { $('hint').textContent = t; $('hint').style.opacity = 1; clearTimeout(sayT); sayT = setTimeout(() => { if (used) $('hint').style.opacity = 0; }, 3200); }
+let sayT = 0; function say(t, keep) { $('hint').textContent = t; $('hint').style.opacity = 1; clearTimeout(sayT); sayT = setTimeout(() => { if (used) $('hint').style.opacity = 0; }, keep ? 7000 : 3200); }
 function pick(t) { if (sim) sim.entry = 0; cfg.tool = t; store.set(cfg); const q = tools().find(x => x[0] === t); say(q[1] + ': ' + q[2] + '.'); ui(); }
 function pause() { paused = !paused; $('bP').textContent = paused ? 'Seguir' : 'Pausa'; }
 const btn = (box, items, cur, f) => { box.innerHTML = ''; for (const [k, html] of items) { const b = document.createElement('button'); b.innerHTML = html; b.setAttribute('aria-pressed', k === cur); b.onclick = () => f(k); box.append(b); } };
@@ -1204,7 +2338,8 @@ function busy(f) { $('load').style.display = 'grid'; $('load').style.background 
 function ui() {
   const fly = cfg.mode === 'pilotar'; btn($('mode'), [['destruir', 'Destruir'], ['pilotar', 'Pilotar']], cfg.mode, k => { if (k === cfg.mode) return; audio(); cfg.mode = k; store.set(cfg); busy(() => { reset(); frameCam(); }); });
   $('tools').hidden = $('sl').hidden = $('bR').hidden = fly; $('fly').hidden = !fly;
-  const st = pilot?.spec.stages; $('bS').hidden = !st || pilot.stage >= st.length; if (st && pilot.stage < st.length) $('bS').textContent = st[pilot.stage].label;
+  $('hM').hidden = !pilot?.ascent;
+  const st = pilot?.spec.stages; $('bS').hidden = !st || pilot.stage >= st.length || pilot.ascent && !pilot.ascent.on; if (st && pilot.stage < st.length) $('bS').textContent = st[pilot.stage].label;
   $('lS').textContent = SPEC[cfg.veh].stick === 'yaw' ? 'Dirección' : 'Morro y alabeo';
   btn($('veh'), Object.entries(VEH).map(([k, v]) => [k, v.name]), cfg.veh, k => { cfg.veh = k; store.set(cfg); busy(() => { build(); frameCam(); }); });
   btn($('tools'), tools().map(t => [t[0], `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${IC[t[0]]}"/></svg>${t[1]}`]), cfg.tool, pick);
@@ -1234,12 +2369,13 @@ function advance(real) {
 }
 function frame(now) {
   requestAnimationFrame(frame); const real = Math.min(.05, (now - last) / 1000 || 0); last = now; const dt = advance(real);
-  smoke.u.T.value += dt; fire.u.T.value += dt; smoke.u.G.value = fire.u.G.value = ENV[cfg.env].ground ? 7 : 0; smoke.up(); fire.up(); for (const l of flashes) l.intensity *= Math.exp(-real * 7);
+  smoke.u.T.value += dt; fire.u.T.value += dt; smoke.u.G.value = fire.u.G.value = ENV[cfg.env].ground && !(pilot?.ascent?.on && pilot.ascent.launched) ? 7 : 0; smoke.up(); fire.up(); for (const l of flashes) l.intensity *= Math.exp(-real * 7);
   for (const m of rocks) { const a = m.userData; if (a.fixed) continue; m.position.set(...a.p); m.rotation.set(a.life * a.ax, a.life * a.ay, 0); if (a.life > 13.9) m.visible = false; }
   const M = sim.main, g = ENV[cfg.env].ground; if (pilot) followT.set(pilot.b.px, pilot.b.py, pilot.b.pz); else if (sim.broken > sim.nb * .02 || g && !M.held) { const t = new THREE.Vector3(M.px, g ? Math.max(1.2, M.py * .8) : M.py, M.pz); if (t.length() < 26 && M.sh.length > sim.n * .15) followT.lerp(t, 1 - Math.exp(-real * 1.2)); }
   if (!used && !P.size && !calm && !pilot) orb.ta += real * .05; const s = 1 - Math.exp(-real * 12); orb.a += (orb.ta - orb.a) * s; orb.e += (orb.te - orb.e) * s; orb.r += (orb.tr - orb.r) * s; shake *= Math.exp(-real * 4);
   if (chaseOn()) chaseCam(real); else {
-  cam.up.set(0, 1, 0); const lift = innerWidth < 900 ? (cfg.env === 'orbita' ? .07 : .05) * orb.r : .035 * orb.r, q = calm ? 0 : shake * .22; cam.position.set(followT.x + Math.sin(orb.a) * Math.cos(orb.e) * orb.r + rn(q), Math.max(g ? .4 : -99, followT.y + Math.sin(orb.e) * orb.r + rn(q)), followT.z + Math.cos(orb.a) * Math.cos(orb.e) * orb.r + rn(q)); cam.lookAt(followT.x, followT.y - lift, followT.z); }
+  cam.up.set(0, 1, 0); const lift = (pilot?.ascent ? .16 : innerWidth < 900 ? (cfg.env === 'orbita' ? .07 : .05) : .035) * orb.r, q = calm ? 0 : shake * .22; const e = Math.min(1.45, orb.e + (pilot?.ascent?.dip || 0)); cam.position.set(followT.x + Math.sin(orb.a) * Math.cos(e) * orb.r + rn(q), Math.max(g ? ground.position.y + .4 : -99, followT.y + Math.sin(e) * orb.r + rn(q)), followT.z + Math.cos(orb.a) * Math.cos(e) * orb.r + rn(q)); cam.lookAt(followT.x, followT.y - lift, followT.z); }
+  ascentView(real);
   const S = bake(cfg.env).S; sun.target.position.copy(followT); sun.position.copy(S).multiplyScalar(32).add(followT);
   composer.render(); if (++fr % 8 === 0) { stats(); hud(); }
   if (real > .034) slow++; else slow = Math.max(0, slow - .5); if (slow > 40 && dpr > .8) { dpr *= .82; slow = 0; fit(); }

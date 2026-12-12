@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Punto de ruptura</title>
-<meta name="claude:search" content="Simulador 3D de destrucción y vuelo en el navegador. Eliges una nave espacial, un caza o un cohete (genérico, Falcon 9 o Soyuz), hechos de miles de piezas unidas entre sí, y los rompes con misiles, cañón, láser, asteroides, reentrada o caída, o los pilotas con joystick y acelerador entre rocas y asteroides. Cámara lenta, rebobinado, separación de etapas y estado de cada componente. Juego de físicas tipo sandbox con Three.js.">
+<meta name="claude:search" content="Simulador 3D de destrucción y vuelo en el navegador. Eliges una nave espacial, un caza o un cohete (genérico, Falcon 9 o Soyuz), hechos de miles de piezas unidas entre sí, y los rompes con misiles, cañón, láser, asteroides, reentrada o caída, o los pilotas con joystick y acelerador entre rocas y asteroides. Los cohetes despegan de la plataforma y suben hasta la órbita con el modelo de vuelo de Last Loop. Cámara lenta, rebobinado, separación de etapas y estado de cada componente. Juego de físicas tipo sandbox con Three.js.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=B612:wght@400;700&display=swap">
 <style>
@@ -64,6 +64,8 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
 .hud{display:grid;gap:8px;justify-items:stretch}
 .hn{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;text-align:center;font-size:12px;color:var(--dim)}
 .hn b{display:block;font-size:20px;color:#fff;font-variant-numeric:tabular-nums;white-space:nowrap}
+.hm{font-size:13px;line-height:1.35;text-align:center;color:#dfe4ea;min-height:2.7em;text-wrap:balance}
+.hm b{color:#fff}
 .stage{background:var(--or);color:#140500;font-weight:700;font-size:14px}
 @media(max-width:420px){.stick{width:108px;height:108px}.thr{width:50px;height:108px}.hn{grid-template-columns:1fr;gap:2px}.hn b{font-size:17px}.fly{gap:6px}}
 .acts button{border:1px solid var(--line);font-size:14px;padding:0 4px}
@@ -103,7 +105,7 @@ dialog h2{font-size:20px;margin:0 0 10px}
     <div class="tools" id="tools"></div>
     <div class="fly" id="fly" hidden>
       <div class="stickw"><div class="stick" id="stick" aria-label="Joystick de dirección"><i id="knob"></i></div><span id="lS">Morro y alabeo</span></div>
-      <div class="hud"><div class="hn"><span><b id="hV">0</b>km/h</span><span><b id="hA">0 m</b>altura</span><span><b id="hT">0 %</b>empuje</span></div><button id="bS" class="stage" hidden>Separar aceleradores</button></div>
+      <div class="hud"><div class="hn"><span><b id="hV">0</b>km/h</span><span><b id="hA">0 m</b>altura</span><span><b id="hT">0 %</b>empuje</span></div><div class="hm" id="hM" hidden aria-live="polite"></div><button id="bS" class="stage" hidden>Separar aceleradores</button></div>
       <div class="stickw"><div class="thr" id="thr" tabindex="0" role="slider" aria-label="Empuje"><i id="thrF"></i></div><span>Empuje</span></div>
     </div>
     <div class="sl" id="sl">

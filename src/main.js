@@ -6,6 +6,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildVehicle, VEH } from './vehicles.js';
 import { Sim, qrot, qinv } from './sim.js';
 import { Pilot, SPEC } from './pilot.js';
+import { Ascent, KM } from './ascent.js';
 // ---------- Escena ----------
 const $ = id => document.getElementById(id), phone = Math.min(innerWidth, innerHeight) < 600, calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 const store = { get() { try { return JSON.parse(localStorage.getItem('ruptura') || '{}'); } catch { return {}; } }, set(v) { try { localStorage.setItem('ruptura', JSON.stringify(v)); } catch { } } };
@@ -37,23 +38,48 @@ const ENV = {
 };
 const pm = new THREE.PMREMGenerator(renderer), starGeo = new THREE.BufferGeometry();
 { const p = [], c = []; for (let i = 0; i < 1800; i++) { const v = new THREE.Vector3().randomDirection(); if (v.y < -.12) continue; p.push(v.x * 600, v.y * 600, v.z * 600); const b = Math.pow(Math.random(), 4) * 1.6 + .12, t = Math.random(); c.push(b * (1 - t * .2), b * .95, b * (.8 + t * .3)); } starGeo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); starGeo.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); }
-const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ size: 1.7, sizeAttenuation: false, vertexColors: true, depthWrite: false })); scene.add(stars);
+const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ size: 1.7, sizeAttenuation: false, vertexColors: true, depthWrite: false, transparent: true })); scene.add(stars);
 const baked = {};
+const skyMat = (sky, S, u = {}) => new THREE.ShaderMaterial({ side: THREE.BackSide, uniforms: { S: { value: S }, K: { value: 40 }, ...u }, vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: `varying vec3 d;uniform vec3 S;uniform float K;${NOISE}${sky}void main(){vec3 n=normalize(d);vec3 c=sky(n);float s=dot(n,S);c+=K*smoothstep(.9993,.9998,s)*vec3(1.,.95,.85)+K*.012*pow(max(0.,s),500.);gl_FragColor=vec4(c,1.);}` });
+// Cielo del ascenso: el azul se apaga al subir y la Tierra (con el radio del planeta de Last Loop, 260 km) se curva
+// bajo el cohete. H es la altitud en km y A el ángulo recorrido alrededor del planeta. Se repinta en un cubo pequeño.
+const ASKY = `uniform float H,A;vec3 sky(vec3 d){float R=260.,h=max(H,.003),dn=clamp(1.-H/110.,0.,1.),at=pow(dn,1.6);
+    float dip=sqrt(max(0.,1.-pow(R/(R+h),2.))),e=max(0.,d.y+dip);
+    vec3 zen=vec3(.12,.29,.58)*pow(dn,3.),hor=mix(vec3(.1,.28,.8)*.8,vec3(.78,.72,.64),pow(dn,2.5))*smoothstep(0.,.45,dn);
+    vec3 day=mix(hor,zen,pow(min(1.,e*(1.+2.5*(1.-dn))),.45));day+=vec3(1.,.7,.4)*pow(max(0.,dot(d,S)),9.)*.35*at;
+    vec3 sp=vec3(.0015,.002,.004);float m=pow(max(0.,1.-abs(dot(d,normalize(vec3(.5,.75,.2))))),6.);sp+=m*fbm(d*5.)*vec3(.03,.028,.045);vec3 c=sp*(1.-at)+day;
+    vec3 C=vec3(0.,-(R+h)/R,0.);float b=dot(d,C),q=b*b-dot(C,C)+1.,al=sqrt(max(0.,dot(C,C)-b*b)),rim=b>0.?exp(-abs(al-1.)*34.):0.;
+    c+=rim*vec3(.12,.38,1.)*1.1*(1.-at)*max(.06,dot(normalize(d-C*.6),S)+.5);
+    if(q>0.&&b>0.){vec3 p=d*(b-sqrt(q))-C,n=normalize(p);float ca=cos(A),sa=sin(A);n=vec3(ca*n.x+sa*n.y,-sa*n.x+ca*n.y,n.z);
+      float l=max(0.,dot(n,S)+.12),land=smoothstep(.45,.52,fbm(n*3.4+3.)),sand=smoothstep(.3,.06,acos(clamp(n.y,-1.,1.)));
+      vec3 g=mix(vec3(.006,.03,.085),mix(vec3(.05,.075,.03),vec3(.2,.14,.075),fbm(n*9.)),max(land,sand));g=mix(g,vec3(.5,.41,.32)*(.8+.4*fbm(n*40.)),sand*.85);
+      float cl=smoothstep(.46,.74,fbm(n*6.+fbm(n*11.)*1.3))*smoothstep(3.,8.,H);g=mix(g,vec3(.82),cl*.9);g*=l*1.15;
+      float f=pow(1.-max(0.,dot(normalize(p),-d)),3.);g=mix(g,vec3(.22,.5,1.)*l,f*.75*(1.-at));g=mix(g,hor*l,min(1.,at*(.25+.6*f)));
+      c=mix(c+rim*vec3(.12,.38,1.)*(1.-at),g,smoothstep(0.,.0022,q));}
+    return c;}`;
+const live = { sz: phone ? 256 : 512, H: -1, A: 0, n: 0 };
+function liveSky(H, A) {
+  if (!live.rt) { live.rt = new THREE.WebGLCubeRenderTarget(live.sz, { type: THREE.HalfFloatType, generateMipmaps: false, minFilter: THREE.LinearFilter }); live.cc = new THREE.CubeCamera(.1, 50, live.rt); live.s = new THREE.Scene(); live.m = skyMat(ASKY, new THREE.Vector3(...ENV.desierto.sun).normalize(), { H: { value: 0 }, A: { value: 0 } }); live.s.add(new THREE.Mesh(new THREE.BoxGeometry(10, 10, 10), live.m)); }
+  if (++live.n < 3 && live.H >= 0) return live.rt.texture;
+  if (Math.abs(H - live.H) < Math.max(.02, H * .012) && Math.abs(A - live.A) < .0015) return live.rt.texture;
+  live.n = 0; live.H = H; live.A = A; live.m.uniforms.H.value = H; live.m.uniforms.A.value = A;
+  const tm = renderer.toneMapping; renderer.toneMapping = THREE.NoToneMapping; live.cc.update(renderer, live.s); renderer.toneMapping = tm; return live.rt.texture;
+}
 function bake(k) {
   if (baked[k]) return baked[k]; const E = ENV[k], S = new THREE.Vector3(...E.sun).normalize(), s2 = new THREE.Scene();
-  const mat = sunK => new THREE.ShaderMaterial({ side: THREE.BackSide, uniforms: { S: { value: S }, K: { value: sunK } }, vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: `varying vec3 d;uniform vec3 S;uniform float K;${NOISE}${E.sky}void main(){vec3 n=normalize(d);vec3 c=sky(n);float s=dot(n,S);c+=K*smoothstep(.9993,.9998,s)*vec3(1.,.95,.85)+K*.012*pow(max(0.,s),500.);gl_FragColor=vec4(c,1.);}` });
-  const m = new THREE.Mesh(new THREE.BoxGeometry(10, 10, 10), mat(40)); s2.add(m);
+  const m = new THREE.Mesh(new THREE.BoxGeometry(10, 10, 10), skyMat(E.sky, S)); s2.add(m);
   const size = Math.min(phone ? 1024 : 1536, renderer.capabilities.maxCubemapSize), rt = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType, generateMipmaps: false, minFilter: THREE.LinearFilter });
   const cc = new THREE.CubeCamera(.1, 50, rt), tm = renderer.toneMapping; renderer.toneMapping = THREE.NoToneMapping; cc.update(renderer, s2); renderer.toneMapping = tm;
   return baked[k] = { bg: rt.texture, env: pm.fromCubemap(rt.texture).texture, S };
 }
-// Suelo del campo de pruebas
+// Suelo del campo de pruebas. uO desplaza el dibujo: en el ascenso el cohete se queda quieto y el suelo pasa por debajo
+const groundMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .97, metalness: 0, envMapIntensity: .55, transparent: true }), uO = { value: new THREE.Vector2() };
 const ground = new THREE.Group(); {
-  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .97, metalness: 0, envMapIntensity: .55 });
-  m.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=(modelMatrix*vec4(position,1.)).xyz;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vW;${NOISE}`).replace('#include <color_fragment>', `float r=length(vW.xz);vec3 sand=(.9+.18*ns(vec3(vW.xz*.45,4.)))*mix(vec3(.46,.33,.22),vec3(.64,.5,.36),fbm(vec3(vW.xz*.12,1.)))*(.82+.32*ns(vec3(vW.xz*3.,2.))*smoothstep(90.,10.,length(vW-cameraPosition)));
-    float g=fbm(vec3(vW.xz*.8,5.));vec3 con=vec3(.36,.355,.34)*(.72+.5*g);vec2 j=abs(fract(vW.xz/3.)-.5);con*=1.-.45*smoothstep(.492,.497,max(j.x,j.y));float ring=smoothstep(.12,.08,abs(r-8.2))+smoothstep(.1,.06,abs(r-4.2));con=mix(con,vec3(.75,.2,.05),ring*.75*smoothstep(.3,.6,g+.12));
+  const m = groundMat; // transparente para desvanecerse durante el ascenso; se dibuja la primera para no tapar el humo
+  m.onBeforeCompile = s => { s.uniforms.uO = uO; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=(modelMatrix*vec4(position,1.)).xyz;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vW;uniform vec2 uO;${NOISE}`).replace('#include <color_fragment>', `vec2 X=vW.xz+uO;float r=length(X);vec3 sand=(.9+.18*ns(vec3(X*.45,4.)))*mix(vec3(.46,.33,.22),vec3(.64,.5,.36),fbm(vec3(X*.12,1.)))*(.82+.32*ns(vec3(X*3.,2.))*smoothstep(90.,10.,length(vW-cameraPosition)));
+    float g=fbm(vec3(X*.8,5.));vec3 con=vec3(.36,.355,.34)*(.72+.5*g);vec2 j=abs(fract(X/3.)-.5);con*=1.-.45*smoothstep(.492,.497,max(j.x,j.y));float ring=smoothstep(.12,.08,abs(r-8.2))+smoothstep(.1,.06,abs(r-4.2));con=mix(con,vec3(.75,.2,.05),ring*.75*smoothstep(.3,.6,g+.12));
     diffuseColor.rgb=mix(con,sand,smoothstep(12.6,13.4,r+g*1.2));`); };
-  const f = new THREE.Mesh(new THREE.CircleGeometry(3000, 96).rotateX(-Math.PI / 2), m); f.receiveShadow = true; ground.add(f); scene.add(ground);
+  const f = new THREE.Mesh(new THREE.CircleGeometry(3000, 96).rotateX(-Math.PI / 2), m); f.receiveShadow = true; f.renderOrder = -1; ground.add(f); scene.add(ground);
 }
 const pylon = new THREE.Mesh(new THREE.CylinderGeometry(.16, .34, 1, 12), new THREE.MeshStandardMaterial({ color: 0xd9480f, roughness: .6, metalness: .2 })); pylon.castShadow = pylon.receiveShadow = true; scene.add(pylon);
 
@@ -143,6 +169,7 @@ function reset() {
   const E = ENV[cfg.env], b = bake(cfg.env); scene.background = b.bg; scene.environment = b.env; scene.fog = E.ground ? (cfg.mode === 'pilotar' ? new THREE.Fog(0xcdb8a2, 140, 1300) : new THREE.Fog(0xcdb8a2, 60, 260)) : null; stars.visible = !E.ground; ground.visible = E.ground;
   sun.color.set(E.ground ? 0xffe2bd : 0xfff6ea); sun.intensity = E.ground ? 3.4 : 4.2; renderer.toneMappingExposure = E.ground ? .82 : 1; mat.envMapIntensity = E.ground ? .9 : 1.9; bloom.threshold = E.ground ? 1.15 : .95; bloom.strength = E.ground ? .28 : .38;
   const p = normQ(pose()), f = qrot(p, 0, 0, -1); E.flow = f; sim.fuel = cfg.fuel; sim.reset(p, E); smoke.clear(); fire.clear(); rec = []; recDt = .05; recT = 0; rew = null; slowT = 0; shots = []; shake = 0; laserHum(false);
+  ground.position.set(0, 0, 0); uO.value.set(0, 0); groundMat.opacity = 1; ground.visible = E.ground; stars.material.opacity = 1; dustO.set(0, 0, 0);
   for (const m of rocks) scene.remove(m); rocks = []; pylon.visible = E.ground && !isRocket() && cfg.mode !== 'pilotar';
   if (pylon.visible) { let x = 0, z = 0, y = 99, n = 0; sim.anchor.forEach((a, i) => { if (a) { x += sim.w[i * 3]; z += sim.w[i * 3 + 2]; y = Math.min(y, sim.w[i * 3 + 1]); n++; } }); x = sim.main.px; z = sim.main.pz; y = 99; for (let i = 0; i < sim.n; i++) if (Math.hypot(sim.w[i * 3] - x, sim.w[i * 3 + 2] - z) < .7) y = Math.min(y, sim.w[i * 3 + 1]); sim.anchor.fill(0); for (let i = 0; i < sim.n; i++) if (Math.hypot(sim.w[i * 3] - x, sim.w[i * 3 + 2] - z) < .8 && sim.w[i * 3 + 1] < y + .7) sim.anchor[i] = 1; pylon.scale.y = y + .05; pylon.position.set(x, (y + .05) / 2, z); }
   cfg.mode === 'pilotar' ? startPilot() : stopPilot();
@@ -164,7 +191,7 @@ function slowmo() { if (cfg.slow) slowT = Math.max(slowT, .9); }
 // ---------- Cámara ----------
 const orb = { a: .75, e: .22, r: 17, ta: .75, te: .22, tr: 17 };
 function fit() { const w = innerWidth, h = innerHeight; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); composer.setPixelRatio(dpr); composer.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); smoke.u.H.value = fire.u.H.value = h * dpr / (2 * Math.tan(cam.fov * Math.PI / 360)); }
-function frameCam() { const k = rocketScale(); if (cfg.mode === 'pilotar') { orb.tr = orb.r = isRocket() ? SPEC[cfg.veh].dist : 17; orb.ta = orb.a = .6; orb.te = orb.e = .18; chase.a = chase.e = 0; return; } const p = innerWidth / innerHeight, wide = isRocket() && ENV[cfg.env].ground; orb.tr = orb.r = wide ? Math.max(25, 15 / p) * k : Math.min(36, Math.max(15.5, 15.5 / Math.min(1.35, p) * 1.1)) * (isRocket() ? Math.max(1, k) : 1); orb.ta = orb.a = cfg.veh === 'caza' ? .95 : 1.2; orb.te = orb.e = ENV[cfg.env].ground ? .13 : .26; followT.set(0, ENV[cfg.env].ground ? (wide ? 5.4 * k : 3.6) : 0, 0); }
+function frameCam() { const k = rocketScale(); if (cfg.mode === 'pilotar') { orb.tr = orb.r = isRocket() ? SPEC[cfg.veh].dist * (pilot?.ascent ? 1.25 : 1) : 17; orb.ta = orb.a = pilot?.ascent ? 0 : .6; orb.te = orb.e = pilot?.ascent ? .1 : .18; chase.a = chase.e = 0; return; } const p = innerWidth / innerHeight, wide = isRocket() && ENV[cfg.env].ground; orb.tr = orb.r = wide ? Math.max(25, 15 / p) * k : Math.min(36, Math.max(15.5, 15.5 / Math.min(1.35, p) * 1.1)) * (isRocket() ? Math.max(1, k) : 1); orb.ta = orb.a = cfg.veh === 'caza' ? .95 : 1.2; orb.te = orb.e = ENV[cfg.env].ground ? .13 : .26; followT.set(0, ENV[cfg.env].ground ? (wide ? 5.4 * k : 3.6) : 0, 0); }
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: phone ? 2 : 4 })), bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), .5, .5, 1);
 composer.addPass(new RenderPass(scene, cam)); composer.addPass(bloom); composer.addPass(new OutputPass());
 
@@ -216,9 +243,9 @@ addEventListener('keyup', e => keys.delete(e.key.toLowerCase())); addEventListen
 let pilot = null, obst = [], engS = null; const keys = new Set(), KEYS = ['w', 's', 'a', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift', 'control', ' '], stick = { x: 0, y: 0 };
 const chase = { a: 0, e: 0, f: new THREE.Vector3(0, 0, 1), u: new THREE.Vector3(0, 1, 0) }, chaseOn = () => pilot && pilot.spec.cam === 'chase' && pilot.alive;
 const engL = new THREE.PointLight(0xff8a3a, 0, 30, 1.8); scene.add(engL);
-const dust = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([...Array(1800)].map(() => (Math.random() - .5) * 80), 3)), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { C: { value: cam.position } },
-  vertexShader: 'uniform vec3 C;varying float a;void main(){vec3 p=mod(position-C+40.,80.)-40.+C;vec4 m=viewMatrix*vec4(p,1.);a=smoothstep(40.,8.,-m.z);gl_Position=projectionMatrix*m;gl_PointSize=2.;}', fragmentShader: 'varying float a;void main(){gl_FragColor=vec4(vec3(.8,.85,1.),a*.55);}' }));
-dust.frustumCulled = false; dust.visible = false; scene.add(dust);
+const dust = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([...Array(1800)].map(() => (Math.random() - .5) * 80), 3)), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { C: { value: cam.position }, O: { value: new THREE.Vector3() }, K: { value: 1 } },
+  vertexShader: 'uniform vec3 C,O;uniform float K;varying float a;void main(){vec3 p=mod(position+O-C+40.,80.)-40.+C;vec4 m=viewMatrix*vec4(p,1.);a=smoothstep(40.,8.,-m.z)*K;gl_Position=projectionMatrix*m;gl_PointSize=2.;}', fragmentShader: 'varying float a;void main(){gl_FragColor=vec4(vec3(.8,.85,1.),a*.55);}' }));
+dust.frustumCulled = false; dust.visible = false; scene.add(dust); const dustO = dust.material.uniforms.O.value;
 function input() {
   const K = k => keys.has(k) ? 1 : 0, st = pilot.spec.stick === 'yaw';
   const p = Math.max(-1, Math.min(1, stick.y + K('s') + K('arrowdown') - K('w') - K('arrowup'))), x = Math.max(-1, Math.min(1, stick.x + K('d') + K('arrowright') - K('a') - K('arrowleft'))), z = K('e') - K('q');
@@ -226,33 +253,39 @@ function input() {
 }
 function startPilot() {
   stopPilot(); const g = ENV[cfg.env].ground, b = sim.main; pilot = new Pilot(sim, SPEC[cfg.veh]); sim.ctrl = dt => pilot.step(dt, input());
+  // En el campo de pruebas los cohetes despegan de verdad, hasta la órbita
+  if (isRocket() && g && pilot.spec.flight) { pilot.ascent = new Ascent(sim, pilot, pilot.spec.flight); bake('orbita'); live.H = -1; }
   if (!isRocket() || !g) b.held = false;
   if (cfg.veh === 'caza') { const f = qrot(b, 0, 0, 1), v = g ? 32 : 6; b.vx = f[0] * v; b.vy = f[1] * v; b.vz = f[2] * v; pilot.thr = g ? .7 : .3; }
   let sd = 99; const R = () => (sd = sd * 16807 % 2147483647) / 2147483647;
-  for (let i = 0; i < (g ? 46 : 64); i++) { // rocas en el desierto, asteroides en órbita
+  for (let i = 0; i < (pilot.ascent ? 0 : g ? 46 : 64); i++) { // rocas en el desierto, asteroides en órbita
     const a = R() * 6.283, d = g ? 40 + R() * 420 : 28 + R() * 330, r = g ? 1.2 + R() * R() * 7 : 1.5 + R() * R() * 11;
     const p = g ? [Math.cos(a) * d, r * .55, Math.sin(a) * d] : (() => { const v = new THREE.Vector3(R() - .5, R() - .5, R() - .5).normalize().multiplyScalar(d); return [v.x, v.y, v.z]; })();
     const o = sim.rock(p, [0, 0, 0], r, true), m = new THREE.Mesh(rockGeo, rockMat); m.scale.set(r, r * (g ? .7 + R() * .4 : 1), r * (.8 + R() * .4)); m.rotation.set(R() * 6, R() * 6, R() * 6); m.position.set(...p); m.castShadow = m.receiveShadow = true; m.userData = o; scene.add(m); rocks.push(m);
   }
   dust.visible = !g; $('hint').style.opacity = 1; used = true;
+  const kb = matchMedia('(hover:hover)').matches;
+  if (pilot.ascent) return say((kb ? 'Mayús sube el empuje y Ctrl lo baja. ' : 'La barra de la derecha es el empuje. ') + 'Despega y sigue las indicaciones hasta la órbita.', true);
   const tip = isRocket() ? (g ? 'Sube el empuje para despegar. ' : '') + 'Espacio o el botón separan las etapas.' : cfg.veh === 'caza' ? (g ? 'Por debajo de 90 km/h el caza entra en pérdida. ' : '') + 'Esquiva los ' + (g ? 'peñascos.' : 'asteroides.') : (g ? 'La nave flota sola; inclínala y acelera para moverte.' : 'En el vacío no hay rozamiento: para frenar, date la vuelta.');
-  say((matchMedia('(hover:hover)').matches ? 'W/S morro, A/D ' + (isRocket() ? 'giro' : 'alabeo') + ', Q/E ' + (isRocket() ? 'alabeo' : 'guiñada') + ', Mayús/Ctrl empuje. ' : 'Joystick para dirigir, barra de la derecha para el empuje. ') + tip);
+  say((kb ? 'W/S morro, A/D ' + (isRocket() ? 'giro' : 'alabeo') + ', Q/E ' + (isRocket() ? 'alabeo' : 'guiñada') + ', Mayús/Ctrl empuje. ' : 'Joystick para dirigir, barra de la derecha para el empuje. ') + tip);
 }
 function stopPilot() { pilot = null; if (sim) sim.ctrl = null; dust.visible = false; engL.intensity = 0; keys.clear(); if (engS) { try { engS.n.stop(); } catch { } engS = null; } }
-function stage() { if (!pilot || paused) return; const p = pilot.separate(); if (!p) return; sparks(p, 50, 5); for (let i = 0; i < 16; i++) smoke.put(p[0], p[1], p[2], rn(2), rn(2), rn(2), 1.5, 1.2, 1, .8, .8, .8); sound('crash', .5); ui(); }
+function stage() { if (!pilot || paused) return; const a = pilot.ascent?.on && pilot.ascent, p = a ? a.separate() : pilot.separate(); if (!p) { if (a && !a.launched) say('Primero hay que despegar.'); return; } sparks(p, 50, 5); for (let i = 0; i < 16; i++) smoke.put(p[0], p[1], p[2], rn(2), rn(2), rn(2), 1.5, 1.2, 1, .8, .8, .8); sound('crash', .5); ui(); }
 function flight(dt, real) {
   if (!pilot) return; const t = pilot.thr; if (keys.has('shift')) pilot.thr = Math.min(1, t + real * .7); if (keys.has('control')) pilot.thr = Math.max(0, t - real * .7);
-  const on = pilot.alive && pilot.F > 0 && !paused ? pilot.thr * Math.min(1, pilot.F * 2) : 0, g = ENV[cfg.env].ground;
+  const a = pilot.ascent?.on && pilot.ascent, on = paused ? 0 : a ? a.burn : pilot.alive && pilot.F > 0 ? pilot.thr * Math.min(1, pilot.F * 2) : 0, g = ENV[cfg.env].ground;
+  // En el ascenso solo arden los motores de la etapa de vuelo; el humo se lo lleva el aire y se acaba con la atmósfera
+  const lit = a && new Set(a.burning()), dn = a ? a.st.atmosphereDensity : 1, fl = a ? a.flow : [0, 0, 0], gy = ground.position.y, big = a ? 1 + .5 * (1 - dn) : 1;
   if (AC && cfg.snd) { if (!engS) { const n = AC.createBufferSource(), f = AC.createBiquadFilter(), gn = AC.createGain(); n.buffer = nb; n.loop = true; f.type = 'lowpass'; gn.gain.value = 0; n.connect(f).connect(gn).connect(AC.destination); n.start(); engS = { n, f, g: gn }; } engS.g.gain.setTargetAtTime(on ? .03 + .2 * on : 0, AC.currentTime, .08); engS.f.frequency.setTargetAtTime(110 + 800 * on, AC.currentTime, .08); }
   if (!dt || !on) { engL.intensity *= .8; return; }
   let lx = 0, ly = 0, lz = 0, ln = 0;
   for (const z of pilot.noz) {
-    const b = sim.bodies[sim.body[z.i]]; if (b !== pilot.b) continue;
+    const b = sim.bodies[sim.body[z.i]]; if (b !== pilot.b || lit && !lit.has(z.pt)) continue;
     const o = qrot(b, z.p[0] - b.cx, z.p[1] - b.cy, z.p[2] - b.cz), d = qrot(b, 0, 0, -1), q = [b.px + o[0], b.py + o[1], b.pz + o[2]]; lx += q[0]; ly += q[1]; lz += q[2]; ln++;
     const n = Math.ceil((phone ? 1.5 : 3) * on * (z.s > .3 ? 1.5 : 1)), ev = 12 + 16 * on;
-    for (let j = 0; j < n; j++) { const k = Math.random() * dt; fire.put(q[0] - b.vx * k, q[1] - b.vy * k, q[2] - b.vz * k, b.vx + d[0] * ev + rn(1.5), b.vy + d[1] * ev + rn(1.5), b.vz + d[2] * ev + rn(1.5), .12 + .16 * on, z.s * (1 + on), 1, 1, .55, .22); }
-    if (g && isRocket() && Math.random() < on * (phone ? .25 : .5)) { const c = .55 + Math.random() * .25; smoke.put(q[0], q[1], q[2], b.vx * .3 + d[0] * 8 + rn(2), b.vy * .3 + d[1] * 8 + rn(2), b.vz * .3 + d[2] * 8 + rn(2), 3 + Math.random() * 3, 1.2 + Math.random() * 1.5, 1, c, c * .97, c * .94); }
-    if (g && q[1] < 9 && Math.random() < on * .4) { const a = Math.random() * 6.28, v = 6 + Math.random() * 6; smoke.put(q[0], .3, q[2], Math.cos(a) * v, Math.random(), Math.sin(a) * v, 1.5 + Math.random() * 2, 1 + Math.random(), 1, .62, .5, .38); }
+    for (let j = 0; j < n; j++) { const k = Math.random() * dt; fire.put(q[0] - b.vx * k, q[1] - b.vy * k, q[2] - b.vz * k, b.vx + d[0] * ev + rn(1.5), b.vy + d[1] * ev + rn(1.5), b.vz + d[2] * ev + rn(1.5), .12 + .16 * on, z.s * (1 + on) * big, 1, 1, .55, .22); }
+    if (g && isRocket() && Math.random() < on * (phone ? .25 : .5) * dn * dn) { const c = .55 + Math.random() * .25; smoke.put(q[0], q[1], q[2], b.vx * .3 + d[0] * 8 + fl[0] + rn(2), b.vy * .3 + d[1] * 8 + fl[1] + rn(2), b.vz * .3 + d[2] * 8 + fl[2] + rn(2), 3 + Math.random() * 3, 1.2 + Math.random() * 1.5, 1, c, c * .97, c * .94); }
+    if (g && q[1] - gy < 9 && Math.random() < on * .4) { const r = Math.random() * 6.28, v = 6 + Math.random() * 6; smoke.put(q[0], gy + .3, q[2], Math.cos(r) * v + fl[0], Math.random() + fl[1], Math.sin(r) * v + fl[2], 1.5 + Math.random() * 2, 1 + Math.random(), 1, .62, .5, .38); }
   }
   if (ln) { engL.position.set(lx / ln, ly / ln, lz / ln); engL.intensity = 25 + 70 * on; } else engL.intensity *= .8;
 }
@@ -268,10 +301,46 @@ function chaseCam(real) {
 }
 function hud() {
   if (!pilot) return; const b = pilot.b, g = ENV[cfg.env].ground;
+  if (pilot.ascent) return ascentHud(pilot.ascent);
   $('hV').textContent = Math.round(pilot.speed * 3.6).toLocaleString('es-ES'); $('hA').textContent = g ? Math.max(0, Math.round(b.py - 1)).toLocaleString('es-ES') + ' m' : '—'; $('hT').textContent = Math.round(pilot.thr * 100) + ' %';
   $('thrF').style.height = pilot.thr * 100 + '%';
   if (!pilot.alive && !pilot.told) { pilot.told = true; say('Sin control: la cabina se ha separado. Pulsa Reiniciar para volver a volar.'); }
   else if (pilot.alive && g && cfg.veh === 'caza' && pilot.speed < 25 && b.py > 3 && fr % 120 === 0) say('Pérdida: acelera o baja el morro.');
+}
+// HUD del ascenso: datos del modelo de vuelo y la instrucción del momento (como en Last Loop)
+// Los textos de Last Loop hablan de su flecha de guía; aquí la guía, de momento, es la instrucción del HUD
+const why = st => (st.reason || '').replace('Sigue la flecha:', 'Sigue las indicaciones:');
+const nf = (v, d = 0) => v.toLocaleString('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d });
+function ascentHud(a) {
+  const st = a.st, H = st.altitude, kb = matchMedia('(hover:hover)').matches, err = st.guidanceError * 180 / Math.PI;
+  $('hV').textContent = nf(Math.round(st.speed * 3600)); $('hA').textContent = H < 1 ? nf(Math.round(H * 1000)) + ' m' : nf(H, H < 100 ? 1 : 0) + ' km';
+  $('hT').textContent = Math.round(pilot.thr * 100) + ' %'; $('thrF').style.height = pilot.thr * 100 + '%';
+  const fuel = st.stageCapacity > 0 ? Math.round(st.fuelRemaining / st.stageCapacity * 100) : 0, name = a.flight.stages[st.stage].name;
+  const cue = !a.on ? (why(st) || 'El cohete se ha estrellado.') + ' Pulsa Reiniciar para volver a intentarlo.'
+    : st.result ? why(st) + (st.result === 'success' ? ' Ya puedes abrir la cofia.' : ' Pulsa Reiniciar para volver a intentarlo.')
+    : !st.launched ? (kb ? 'Mantén Mayús' : 'Sube la barra de empuje') + ' para encender los motores y despegar.'
+    : st.separationCue ? 'Etapa vacía: sepárala' + (kb ? ' con Espacio.' : '.')
+    : st.cutEngineCue ? (st.engineOn ? 'Ya tienes velocidad orbital: apaga el motor' + (kb ? ' (Ctrl).' : '.') : 'Planea hasta la órbita.')
+    : !st.engineOn && st.fuelRemaining > .01 ? 'Enciende el motor' + (kb ? ' (Mayús).' : '.')
+    : err > 6 ? 'Inclina el cohete a la derecha' + (kb ? ' (D) →' : ' →') : err < -6 ? '← Enderézalo' + (kb ? ' (A)' : '') : 'Rumbo correcto: mantén el empuje.';
+  $('hM').innerHTML = `<b>${st.phase}</b> · ${name} · combustible ${fuel} %<br>${cue}`;
+}
+// Ascenso: el suelo se aleja, el cielo se oscurece y la Tierra se curva; las estrellas y las líneas de velocidad aparecen
+function ascentView(real) {
+  const a = pilot?.ascent; if (!a) return; const st = a.st, H = a.on ? st.altitude : 0, t = a.on ? 1 - st.atmosphereDensity : 0, sm = (x, y, v) => Math.min(1, Math.max(0, (v - x) / (y - x)));
+  ground.position.y = -H * KM; if (a.on) uO.value.set(st.downrange * KM * a.dr[0], st.downrange * KM * a.dr[2]); // tras el choque el suelo vuelve a su sitio
+  groundMat.opacity = 1 - sm(3, 8, H); ground.visible = groundMat.opacity > 0;
+  if (scene.fog) { const k = 1 + 60 * sm(4, 20, H); scene.fog.near = 140 * k; scene.fog.far = 1300 * k; }
+  scene.background = H > .05 ? liveSky(H, st.arcAngle || 0) : bake('desierto').bg; scene.environment = bake(t > .6 ? 'orbita' : 'desierto').env;
+  const L = (x, y) => x + (y - x) * t; sun.intensity = L(3.4, 4.2); renderer.toneMappingExposure = L(.82, 1); mat.envMapIntensity = L(.9, 1.9); bloom.threshold = L(1.15, .95); bloom.strength = L(.28, .38);
+  stars.visible = H > 30; stars.material.opacity = sm(30, 80, H);
+  a.dip = .5 * sm(15, 110, H); // la cámara mira más hacia abajo para que se vea el planeta
+  const sp = sm(1.2, 2.5, st.speed) * sm(12, 25, H); dust.visible = a.on && sp > 0; dust.material.uniforms.K.value = sp; dustO.addScaledVector(V3(a.flow), real); dustO.set(dustO.x % 80, dustO.y % 80, dustO.z % 80);
+  const e = a.event; a.event = null; if (!e) return;
+  if (e === 'despegue') say('¡Despegue!');
+  else if (e === 'orbita') { say(why(st), true); orb.tr *= 1.6; }
+  else { say(why(st), true); if (e === 'choque') { slowmo(); shake = 1; } }
+  ui();
 }
 // Joystick y acelerador táctiles
 { const S = $('stick'), kn = $('knob'); let id = null;
@@ -286,7 +355,7 @@ function hud() {
 }
 // ---------- Interfaz ----------
 const TS = [.05, .1, .25, .5, 1, 2], TL = ['1/20', '1/10', '1/4', '1/2', 'real', '×2'];
-let sayT = 0; function say(t) { $('hint').textContent = t; $('hint').style.opacity = 1; clearTimeout(sayT); sayT = setTimeout(() => { if (used) $('hint').style.opacity = 0; }, 3200); }
+let sayT = 0; function say(t, keep) { $('hint').textContent = t; $('hint').style.opacity = 1; clearTimeout(sayT); sayT = setTimeout(() => { if (used) $('hint').style.opacity = 0; }, keep ? 7000 : 3200); }
 function pick(t) { if (sim) sim.entry = 0; cfg.tool = t; store.set(cfg); const q = tools().find(x => x[0] === t); say(q[1] + ': ' + q[2] + '.'); ui(); }
 function pause() { paused = !paused; $('bP').textContent = paused ? 'Seguir' : 'Pausa'; }
 const btn = (box, items, cur, f) => { box.innerHTML = ''; for (const [k, html] of items) { const b = document.createElement('button'); b.innerHTML = html; b.setAttribute('aria-pressed', k === cur); b.onclick = () => f(k); box.append(b); } };
@@ -294,7 +363,8 @@ function busy(f) { $('load').style.display = 'grid'; $('load').style.background 
 function ui() {
   const fly = cfg.mode === 'pilotar'; btn($('mode'), [['destruir', 'Destruir'], ['pilotar', 'Pilotar']], cfg.mode, k => { if (k === cfg.mode) return; audio(); cfg.mode = k; store.set(cfg); busy(() => { reset(); frameCam(); }); });
   $('tools').hidden = $('sl').hidden = $('bR').hidden = fly; $('fly').hidden = !fly;
-  const st = pilot?.spec.stages; $('bS').hidden = !st || pilot.stage >= st.length; if (st && pilot.stage < st.length) $('bS').textContent = st[pilot.stage].label;
+  $('hM').hidden = !pilot?.ascent;
+  const st = pilot?.spec.stages; $('bS').hidden = !st || pilot.stage >= st.length || pilot.ascent && !pilot.ascent.on; if (st && pilot.stage < st.length) $('bS').textContent = st[pilot.stage].label;
   $('lS').textContent = SPEC[cfg.veh].stick === 'yaw' ? 'Dirección' : 'Morro y alabeo';
   btn($('veh'), Object.entries(VEH).map(([k, v]) => [k, v.name]), cfg.veh, k => { cfg.veh = k; store.set(cfg); busy(() => { build(); frameCam(); }); });
   btn($('tools'), tools().map(t => [t[0], `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${IC[t[0]]}"/></svg>${t[1]}`]), cfg.tool, pick);
@@ -324,16 +394,17 @@ function advance(real) {
 }
 function frame(now) {
   requestAnimationFrame(frame); const real = Math.min(.05, (now - last) / 1000 || 0); last = now; const dt = advance(real);
-  smoke.u.T.value += dt; fire.u.T.value += dt; smoke.u.G.value = fire.u.G.value = ENV[cfg.env].ground ? 7 : 0; smoke.up(); fire.up(); for (const l of flashes) l.intensity *= Math.exp(-real * 7);
+  smoke.u.T.value += dt; fire.u.T.value += dt; smoke.u.G.value = fire.u.G.value = ENV[cfg.env].ground && !(pilot?.ascent?.on && pilot.ascent.launched) ? 7 : 0; smoke.up(); fire.up(); for (const l of flashes) l.intensity *= Math.exp(-real * 7);
   for (const m of rocks) { const a = m.userData; if (a.fixed) continue; m.position.set(...a.p); m.rotation.set(a.life * a.ax, a.life * a.ay, 0); if (a.life > 13.9) m.visible = false; }
   const M = sim.main, g = ENV[cfg.env].ground; if (pilot) followT.set(pilot.b.px, pilot.b.py, pilot.b.pz); else if (sim.broken > sim.nb * .02 || g && !M.held) { const t = new THREE.Vector3(M.px, g ? Math.max(1.2, M.py * .8) : M.py, M.pz); if (t.length() < 26 && M.sh.length > sim.n * .15) followT.lerp(t, 1 - Math.exp(-real * 1.2)); }
   if (!used && !P.size && !calm && !pilot) orb.ta += real * .05; const s = 1 - Math.exp(-real * 12); orb.a += (orb.ta - orb.a) * s; orb.e += (orb.te - orb.e) * s; orb.r += (orb.tr - orb.r) * s; shake *= Math.exp(-real * 4);
   if (chaseOn()) chaseCam(real); else {
-  cam.up.set(0, 1, 0); const lift = innerWidth < 900 ? (cfg.env === 'orbita' ? .07 : .05) * orb.r : .035 * orb.r, q = calm ? 0 : shake * .22; cam.position.set(followT.x + Math.sin(orb.a) * Math.cos(orb.e) * orb.r + rn(q), Math.max(g ? .4 : -99, followT.y + Math.sin(orb.e) * orb.r + rn(q)), followT.z + Math.cos(orb.a) * Math.cos(orb.e) * orb.r + rn(q)); cam.lookAt(followT.x, followT.y - lift, followT.z); }
+  cam.up.set(0, 1, 0); const lift = (pilot?.ascent ? .16 : innerWidth < 900 ? (cfg.env === 'orbita' ? .07 : .05) : .035) * orb.r, q = calm ? 0 : shake * .22; const e = Math.min(1.45, orb.e + (pilot?.ascent?.dip || 0)); cam.position.set(followT.x + Math.sin(orb.a) * Math.cos(e) * orb.r + rn(q), Math.max(g ? ground.position.y + .4 : -99, followT.y + Math.sin(e) * orb.r + rn(q)), followT.z + Math.cos(orb.a) * Math.cos(e) * orb.r + rn(q)); cam.lookAt(followT.x, followT.y - lift, followT.z); }
+  ascentView(real);
   const S = bake(cfg.env).S; sun.target.position.copy(followT); sun.position.copy(S).multiplyScalar(32).add(followT);
   composer.render(); if (++fr % 8 === 0) { stats(); hud(); }
   if (real > .034) slow++; else slow = Math.max(0, slow - .5); if (slow > 40 && dpr > .8) { dpr *= .82; slow = 0; fit(); }
 }
 addEventListener('resize', fit);
 setTimeout(() => { $('loadT').textContent = 'Ensamblando piezas…'; setTimeout(() => { fit(); build(); frameCam(); lab(); $('hint').textContent = cfg.tool === 'misil' ? 'Toca la aeronave para lanzar un misil. Arrastra para girar.' : 'Toca la aeronave para atacar. Arrastra para girar.'; $('load').style.display = 'none'; $('load').style.background = ''; requestAnimationFrame(frame); }, 30); }, 30);
-/*TEST*/window.__t = { get pilot() { return pilot; }, keys, stick, stage, get sim() { return sim; }, advance, aim, fire1, cfg, orb, pick, reset, rewind, cam, get rew() { return rew; }, beamAt: v => beamOn = v };
+/*TEST*/window.__t = { hud, get pilot() { return pilot; }, get asc() { return pilot?.ascent; }, frameCam, keys, stick, stage, get sim() { return sim; }, advance, aim, fire1, cfg, orb, pick, reset, rewind, cam, get rew() { return rew; }, beamAt: v => beamOn = v };

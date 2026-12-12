@@ -22,7 +22,7 @@ export class Pilot {
     this.P = P; this.seat = near(P(spec.seat[0]), spec.seat[1]);
     this.tot = new Int32Array(names.length); for (let i = 0; i < sim.n; i++) this.tot[sim.part[i]]++; this.cnt = new Int32Array(names.length);
     this.eng = spec.eng.map(([n, w]) => [P(n), w]); this.ctl = spec.ctl.map(P); this.wings = (spec.wings || []).map(P);
-    this.noz = spec.noz.map(([n, p, s]) => ({ i: near(P(n), p), p, s }));
+    this.noz = spec.noz.map(([n, p, s]) => ({ i: near(P(n), p), p, s, pt: P(n) }));
     const b = sim.bodies[sim.body[this.seat]]; this.Fs = this.eng.reduce((a, e) => a + e[1], 0); this.F0 = spec.A * b.m / this.Fs; this.n0 = b.sh.length;
     this.thr = 0; this.stage = 0; this.b = b; this.F = 1; this.alive = true; this.speed = 0;
   }
@@ -30,10 +30,12 @@ export class Pilot {
     const s = this.sim, sp = this.spec, b = s.bodies[s.body[this.seat]]; if (!b) return;
     if (b !== this.b) { this.b.pilot = false; this.b = b; } b.pilot = true;
     const c = this.cnt; c.fill(0); for (const i of b.sh) c[s.part[i]]++;
-    const fr = p => c[p] / Math.max(1, this.tot[p]);
+    const fr = p => this.fr(p);
     this.alive = b.sh.length >= Math.min(60, this.n0 * .03);
     let F = 0; if (this.alive) for (const [p, w] of this.eng) { const f = fr(p); if (f > .3) F += w * f; }
     let au = 0; for (const p of this.ctl) au += fr(p); au = .25 + .75 * au / this.ctl.length; this.F = F / this.Fs;
+    // En el ascenso a órbita el modelo de vuelo mueve el cohete; aquí solo se gira
+    if (this.ascent?.on) { if (this.ascent.step(dt, b)) this.turn(dt, this.ascent.input(inp), b, au, 0, 0); return; }
     const G = s.env.ground ? 7 : 0, a = this.thr * F * this.F0 / b.m;
     if (b.held) { if (a > G * 1.03) b.held = false; else { b.wx = b.wy = b.wz = 0; this.speed = 0; return; } }
     if (this.alive && (this.thr > 0 || inp.p || inp.r || inp.y || sp.model === 'hover')) b.sleep = 0;
@@ -46,14 +48,21 @@ export class Pilot {
     else { const k = Math.min(1, Math.hypot(...v) / 30) * .12; v[0] *= Math.exp(-dt * k); v[1] *= Math.exp(-dt * k); v[2] -= .0004 * v[2] * Math.abs(v[2]) * dt; }
     const W = qrot(b, ...v); b.vx = W[0]; b.vy = W[1]; b.vz = W[2];
     if (sp.model === 'hover' && G && this.alive) { const h = Math.min(1, this.F / .7); b.vy += G * h * dt; b.vy *= Math.exp(-dt * .9); }
-    const w = qinv(b, b.wx, b.wy, b.wz);
-    if (this.alive) {
-      const R = sp.rate, t = [-inp.p * R[0], -inp.y * R[1], inp.r * R[2]], k = Math.min(1, dt * 3.5 * au);
-      for (let i = 0; i < 3; i++) w[i] += (t[i] - w[i]) * k;
-      if (this.wings.length === 2 && G) w[2] += (fr(this.wings[0]) - fr(this.wings[1])) * Math.max(0, v[2]) * .05 * dt; // un ala perdida hace alabear
-    }
-    const Wv = qrot(b, ...w); b.wx = Wv[0]; b.wy = Wv[1]; b.wz = Wv[2]; s.cap(b); this.speed = Math.hypot(b.vx, b.vy, b.vz);
+    this.turn(dt, inp, b, au, v[2], G); this.speed = Math.hypot(b.vx, b.vy, b.vz);
   }
+  // Mandos de giro: la autoridad (au) baja con las superficies de control perdidas
+  turn(dt, inp, b, au, vf, G) {
+    const w = qinv(b, b.wx, b.wy, b.wz), fr = p => this.fr(p);
+    if (this.alive) {
+      const R = this.spec.rate, t = [-inp.p * R[0], -inp.y * R[1], inp.r * R[2]], k = Math.min(1, dt * 3.5 * au);
+      for (let i = 0; i < 3; i++) w[i] += (t[i] - w[i]) * k;
+      if (this.wings.length === 2 && G) w[2] += (fr(this.wings[0]) - fr(this.wings[1])) * Math.max(0, vf) * .05 * dt; // un ala perdida hace alabear
+    }
+    const Wv = qrot(b, ...w); b.wx = Wv[0]; b.wy = Wv[1]; b.wz = Wv[2]; this.sim.cap(b);
+  }
+  fr(p) { return this.cnt[p] / Math.max(1, this.tot[p]); } // parte de cada pieza que sigue unida a la cabina
+  // Empuje disponible (0..1) de un grupo de motores: los que han perdido más del 70 % de sus fragmentos no empujan
+  power(ids) { if (!this.alive || !ids.length) return 0; let f = 0; for (const p of ids) { const x = this.fr(p); if (x > .3) f += x; } return f / ids.length; }
   // Separación de etapas del cohete: corta los enlaces entre las piezas del paso y el resto, y empuja lo que se suelta.
   // Cada paso: { label, parts, shell (solo la piel), out (empuje hacia fuera), back (a lo largo del eje), spin, at (z de las chispas) }
   separate() {

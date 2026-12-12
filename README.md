@@ -14,7 +14,8 @@ Simulador 3D de destrucción para el navegador. Una nave espacial, un cohete y u
 - **Modo pilotar** para todas las aeronaves, con joystick táctil, acelerador y teclado (W/S morro, A/D alabeo, Q/E guiñada, Mayús/Ctrl empuje):
   - **Caza:** sustentación según la velocidad, entrada en pérdida por debajo de 90 km/h; si pierde un ala, alabea solo.
   - **Nave:** flota en el campo de pruebas; en órbita vuela sin rozamiento, en seis grados de libertad.
-  - **Cohetes:** despegan desde la plataforma y separan sus etapas con Espacio: aceleradores o bloques laterales, etapas inferiores y cofia. Al abrir la cofia, el satélite sigue unido a la última etapa y a su motor.
+  - **Cohetes:** separan sus etapas con Espacio: aceleradores o bloques laterales, etapas inferiores y cofia. Al abrir la cofia, el satélite sigue unido a la última etapa y a su motor.
+  - **Ascenso a órbita** (cohetes en el campo de pruebas): despegas de la plataforma y subes hasta la órbita con el modelo de vuelo de [Last Loop](https://github.com/AndrewUru/last-loop). Cada cohete tiene su empuje, su combustible y sus etapas. El suelo se aleja, el cielo se oscurece y la Tierra se curva al subir. El HUD muestra la fase, el combustible de la etapa y qué hacer: inclinar el cohete hacia la derecha (D), separar la etapa vacía o soltar el motor al alcanzar la velocidad orbital. Si apagas el motor demasiado pronto, el cohete cae: se calienta al volver a la atmósfera, se rompe y se estrella, a cámara lenta.
   - El empuje y el control dependen de las piezas que siguen unidas: perder motores, alas o la cabina se nota.
   - Rocas en el desierto y un campo de asteroides en órbita contra los que estrellarse.
 
@@ -26,7 +27,9 @@ Simulador 3D de destrucción para el navegador. Una nave espacial, un cohete y u
 | `src/vehicles.js` | La nave y el caza, y los cohetes descritos con datos (etapas, motores, aceleradores, cofia) más el constructor común que los arma |
 | `src/sim.js` | Física: cuerpos rígidos, enlaces que se rompen, explosiones, impactos, suelo, obstáculos |
 | `src/pilot.js` | Pilotaje: empuje, sustentación, mandos y separación de etapas |
-| `tests/` | Pruebas sin navegador: cada cohete se construye, despega entero y suelta en cada paso lo que debe |
+| `src/flight/` | Modelo de vuelo copiado sin cambios de Last Loop: altitud, velocidad, combustible, etapas, guía y resultado (órbita, choque, sin combustible) |
+| `src/ascent.js` | Une el modelo de vuelo con la simulación de piezas (ver abajo) |
+| `tests/` | Pruebas sin navegador: cada cohete se construye, despega entero, suelta en cada paso lo que debe y llega a la órbita siguiendo la guía; si apaga el motor pronto, se estrella |
 | `src/main.js` | Render con Three.js (una sola llamada de dibujo, posiciones en textura), partículas, interfaz |
 | `src/page.html` | Página e interfaz |
 | `src/mk.mjs` | Junta todo en un único `docs/index.html` |
@@ -52,8 +55,19 @@ Un cohete es un objeto de datos en `src/vehicles.js` (mira `FALCON9` o `SOYUZ`) 
 
 Los pasos de separación, las toberas, el empuje de cada motor, la altura sobre la plataforma y la distancia de la cámara se deducen de esa descripción. Después de añadir uno, `npm test` comprueba que se construye, aguanta en la plataforma, despega entero y separa bien cada etapa.
 
+## Cómo funciona el ascenso
+
+Hay dos capas. El modelo de vuelo de Last Loop (`src/flight/`) calcula en 2D la altitud, la velocidad, el combustible y si has llegado a la órbita, con su planeta de 260 km de radio. La simulación de piezas solo se ocupa del cohete y de lo que se suelta, en un sistema de referencia que viaja con él:
+
+- La inclinación del cohete en 3D es la orientación que recibe el modelo de vuelo. Si lo inclinas fuera del plano del lanzamiento (W/S), solo cuenta la parte del empuje que apunta hacia la órbita.
+- El empuje es el de los motores de la etapa que arde y que siguen unidos: si pierdes un acelerador o un motor, el cohete empuja menos.
+- Al separar una etapa se sueltan sus piezas en 3D y se descarta en el modelo de vuelo. Lo que se suelta se queda atrás: no lo empujan los motores y el aire lo frena más.
+- El suelo, el humo y las líneas de velocidad se mueven alrededor del cohete (100 unidades de la escena por kilómetro). El cielo se pinta en un cubo pequeño que se repinta al cambiar la altitud.
+- Al chocar se vuelve al marco del suelo, y la simulación de piezas hace el resto.
+
 ## Límites actuales
 
 - Los fragmentos chocan con el suelo pero no entre sí.
 - Las piezas se separan, pero el metal no se deforma.
 - La física busca verse creíble; no es un cálculo de ingeniería.
+- En el ascenso todavía no hay flecha de guía ni trayectoria prevista en 3D, misiones, viento ni rotura por presión aerodinámica (Max-Q).

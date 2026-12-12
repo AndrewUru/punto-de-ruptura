@@ -144,12 +144,25 @@ function rocketPilot(R) {
   for (let i = R.stages.length - 1; i > 0; i--) { const S = R.stages[i]; stages.push({ label: 'Separar ' + S.name.toLowerCase(), parts: stageParts(S), out: 0, back: -2.2, spin: .15, at: S.interstage ? S.interstage.z1 : S.prof[S.prof.length - 1][0] }); }
   stages.push({ label: 'Abrir cofia', parts: ['Cofia'], shell: true, out: 2.4, back: .6, spin: .6, at: z + .2 });
   const { bottom, top } = bounds(R);
-  return { seat: ['Satélite', [0, 0, z + .75]], model: 'rocket', A: R.accel || 17, rate: [.5, .5, .8], stick: 'yaw', cam: 'orbit', dist: 30 * (top - bottom) / 12.27, eng, ctl: eng.map(e => e[0]), noz, stages };
+  return { seat: ['Satélite', [0, 0, z + .75]], model: 'rocket', A: R.accel || 17, rate: [.5, .5, .8], stick: 'yaw', cam: 'orbit', dist: 30 * (top - bottom) / 12.27, eng, ctl: eng.map(e => e[0]), noz, stages, flight: rocketFlight(R) };
+}
+// Lo que necesita el ascenso (ascent.js): los datos de vuelo y, para cada etapa de vuelo, de abajo arriba,
+// los motores que la empujan. Al despegar arden los aceleradores y los motores de la etapa más baja.
+function rocketFlight(R) {
+  if (!R.flight) return null;
+  const B = R.boosters, low = [...R.stages].reverse(), burn = [];
+  if (B) burn.push([...B.names, low[0].engines.name]);
+  for (const S of low) burn.push([S.engines.name]);
+  return { ...R.flight, burn };
 }
 
 // El cohete genérico de siempre: dos etapas, dos aceleradores y aletas de rejilla
+// flight: masa, combustible, empuje/peso y etapas de abajo arriba, con el formato de Last Loop (src/flight/Staging.js)
 const COHETE = {
   name: 'Cohete',
+  // Misma configuración que el Ariane 5 (dos aceleradores y dos etapas), con sus números de Last Loop
+  flight: { stats: { mass: 70, fuel: 190, fuelUse: 2, twr: 1.7, controlAuthority: .15, dragReduction: .2, width: 2 },
+    stages: [{ name: 'Aceleradores', kind: 'boosters', fuel: .45, dry: .35, time: 30 }, { name: 'Primera etapa', kind: 'core', fuel: .4, dry: .25, time: 35, twr: 1 }, { name: 'Segunda etapa', kind: 'upper', fuel: .15, dry: .1, time: 45, twr: .8 }] },
   fairing: [[4.3, .86], [5.1, .86], [5.75, .7], [6.3, .42], [6.62, .16], [6.72, .02]],
   stages: [
     { name: 'Segunda etapa', prof: [[2.1, .75], [4, .75], [4.3, .86]], skin: [[2.1, 4.3, W, 2]], frames: [2.3, .42, 4.2],
@@ -166,6 +179,8 @@ const COHETE = {
 // Falcon 9: largo y estrecho, nueve motores, aletas de rejilla y patas para volver a tierra
 const FALCON9 = {
   name: 'Falcon 9',
+  flight: { stats: { mass: 55, fuel: 190, fuelUse: 1.7, twr: 2, controlAuthority: .3, dragReduction: .3, width: 1 },
+    stages: [{ name: 'Primera etapa', kind: 'core', fuel: .72, dry: .5, time: 35 }, { name: 'Segunda etapa', kind: 'upper', fuel: .28, dry: .15, time: 50, twr: .9 }] },
   fairing: [[4.55, .62], [5.25, .62], [5.95, .52], [6.6, .33], [7.05, .13], [7.2, .02]],
   stages: [
     { name: 'Segunda etapa', prof: [[1.9, .45], [4.3, .45], [4.55, .62]],
@@ -182,6 +197,8 @@ const FALCON9 = {
 const GREY = 0xc9cec6;
 const SOYUZ = {
   name: 'Soyuz',
+  flight: { stats: { mass: 50, fuel: 120, fuelUse: 1.65, twr: 1.6, controlAuthority: .1, dragReduction: 0, width: 2 },
+    stages: [{ name: 'Bloques laterales', kind: 'boosters', fuel: .38, dry: .3, time: 30 }, { name: 'Etapa central', kind: 'core', fuel: .42, dry: .3, time: 30, twr: 1.1 }, { name: 'Tercera etapa', kind: 'upper', fuel: .2, dry: .15, time: 35, twr: .9 }] },
   fairing: [[4.95, .55], [5.65, .55], [6.25, .46], [6.8, .3], [7.15, .12], [7.28, .02]],
   stages: [
     { name: 'Tercera etapa', prof: [[3.1, .4], [4.7, .4], [4.95, .55]], col: GREY,
