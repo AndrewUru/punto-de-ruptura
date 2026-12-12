@@ -13,13 +13,7 @@ export const SPEC = {
     eng: [['Toberas', 1]], ctl: ['Toberas', 'Reactor'],
     noz: RNG(4, .55, -5.7, Math.PI / 4).map(p => ['Toberas', p, .5]),
   },
-  cohete: {
-    seat: ['Satélite', [0, 0, 5.05]], model: 'rocket', A: 17, rate: [.5, .5, .8], stick: 'yaw', cam: 'orbit', dist: 30,
-    eng: [['Motores', 1], ['Acelerador izq.', .7], ['Acelerador der.', .7], ['Motor de vacío', .55]],
-    ctl: ['Motores', 'Acelerador izq.', 'Acelerador der.', 'Motor de vacío'],
-    noz: [...RNG(8, .55, -5.5).map(p => ['Motores', p, .22]), ['Motores', [0, 0, -5.5], .22], ['Acelerador izq.', [-1.22, 0, -5.35], .38], ['Acelerador der.', [1.22, 0, -5.35], .38], ['Motor de vacío', [0, 0, 1.25], .45]],
-    stages: ['Separar aceleradores', 'Separar primera etapa', 'Abrir cofia'],
-  },
+  // Los cohetes se describen en vehicles.js, que genera su entrada (rocketPilot)
 };
 export class Pilot {
   constructor(sim, spec) {
@@ -60,17 +54,17 @@ export class Pilot {
     }
     const Wv = qrot(b, ...w); b.wx = Wv[0]; b.wy = Wv[1]; b.wz = Wv[2]; s.cap(b); this.speed = Math.hypot(b.vx, b.vy, b.vz);
   }
-  // Separación de etapas del cohete: corta los enlaces de una frontera y empuja lo que se suelta
+  // Separación de etapas del cohete: corta los enlaces entre las piezas del paso y el resto, y empuja lo que se suelta.
+  // Cada paso: { label, parts, shell (solo la piel), out (empuje hacia fuera), back (a lo largo del eje), spin, at (z de las chispas) }
   separate() {
     const s = this.sim, sp = this.spec; if (!sp.stages || this.stage >= sp.stages.length || !this.alive) return null;
-    const k = this.stage++, P = this.P, L = P('Acelerador izq.'), Rr = P('Acelerador der.'), C = P('Cofia'), V = P('Motor de vacío');
-    const sel = [i => s.part[i] === L || s.part[i] === Rr, i => s.c[i * 3 + 2] < 2.1 && s.part[i] !== V, i => s.part[i] === C && s.S[i].flat][k];
+    const st = sp.stages[this.stage++], ids = new Set(st.parts.map(this.P)), sel = i => ids.has(s.part[i]) && (!st.shell || s.S[i].flat);
     const b = this.b; for (let q = 0; q < s.nb; q++) if (s.bh[q] > 0 && sel(s.ba[q]) !== sel(s.bb[q])) s.snap(q);
-    s.split(); const me = s.bodies[s.body[this.seat]], at = qrot(b, 0, 0, [-1, 2.1, 4.5][k]);
+    s.split(); const me = s.bodies[s.body[this.seat]], at = qrot(b, 0, 0, st.at);
     for (const B of s.bodies) {
       if (B === me || B.sh.length < 3 || !sel(B.sh[0])) continue;
-      const o = Math.hypot(B.cx, B.cy) || 1, d = k === 1 ? [0, 0, -2.2] : [B.cx / o * 2.4, B.cy / o * 2.4, k === 2 ? .6 : -.5], W = qrot(b, ...d);
-      B.vx += W[0]; B.vy += W[1]; B.vz += W[2]; const sp2 = k === 1 ? .15 : .6, Q = qrot(b, -B.cy / o * sp2, B.cx / o * sp2, 0); B.wx += Q[0]; B.wy += Q[1]; B.wz += Q[2]; B.sleep = 0;
+      const o = Math.hypot(B.cx, B.cy) || 1, W = qrot(b, B.cx / o * st.out, B.cy / o * st.out, st.back);
+      B.vx += W[0]; B.vy += W[1]; B.vz += W[2]; const Q = qrot(b, -B.cy / o * st.spin, B.cx / o * st.spin, 0); B.wx += Q[0]; B.wy += Q[1]; B.wz += Q[2]; B.sleep = 0;
     }
     return [b.px + at[0], b.py + at[1], b.pz + at[2]];
   }

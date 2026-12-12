@@ -10,6 +10,10 @@ import { Pilot, SPEC } from './pilot.js';
 const $ = id => document.getElementById(id), phone = Math.min(innerWidth, innerHeight) < 600, calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
 const store = { get() { try { return JSON.parse(localStorage.getItem('ruptura') || '{}'); } catch { return {}; } }, set(v) { try { localStorage.setItem('ruptura', JSON.stringify(v)); } catch { } } };
 const cfg = { veh: 'nave', tool: 'misil', mode: 'destruir', n: phone ? 4000 : 6000, env: 'orbita', slow: true, fuel: true, snd: true, ...store.get() };
+if (!VEH[cfg.veh]) cfg.veh = 'nave';
+// Los cohetes traen su ficha de pilotaje generada a partir de su descripción
+for (const k in VEH) if (VEH[k].pilot) SPEC[k] = VEH[k].pilot;
+const isRocket = () => !!VEH[cfg.veh].rocket, rocketScale = () => VEH[cfg.veh].scale || 1;
 const renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: false, powerPreference: 'high-performance' });
 let dpr = Math.min(devicePixelRatio || 1, phone ? 2 : 1.75);
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -121,7 +125,7 @@ mat.onBeforeCompile = s => {
 };
 const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }); depth.onBeforeCompile = s => { s.uniforms.tS = uTex; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + VH).replace('#include <begin_vertex>', PV); };
 
-function pose() { const h = Math.SQRT1_2, g = ENV[cfg.env].ground; if (cfg.mode === 'pilotar' && g && cfg.veh === 'caza') return { py: 45, qy: .28, qw: .96 }; if (cfg.veh === 'cohete') return g ? { qx: -h, qw: h, py: 5.75 } : { qx: -.2, qy: -.22, qz: .1, qw: .95 }; return g ? { py: cfg.veh === 'nave' ? 4.1 : 3, qy: .28, qw: .96 } : cfg.veh === 'nave' ? { qx: .06, qy: .3, qz: .1, qw: .94 } : { qx: .1, qy: .12, qz: -.3, qw: .93 }; }
+function pose() { const h = Math.SQRT1_2, g = ENV[cfg.env].ground; if (cfg.mode === 'pilotar' && g && cfg.veh === 'caza') return { py: 45, qy: .28, qw: .96 }; if (isRocket()) return g ? { qx: -h, qw: h, py: VEH[cfg.veh].lift } : { qx: -.2, qy: -.22, qz: .1, qw: .95 }; return g ? { py: cfg.veh === 'nave' ? 4.1 : 3, qy: .28, qw: .96 } : cfg.veh === 'nave' ? { qx: .06, qy: .3, qz: .1, qw: .94 } : { qx: .1, qy: .12, qz: -.3, qw: .93 }; }
 function normQ(p) { const q = { qx: 0, qy: 0, qz: 0, qw: 1, ...p }, l = Math.hypot(q.qx, q.qy, q.qz, q.qw); q.qx /= l; q.qy /= l; q.qz /= l; q.qw /= l; return q; }
 function build() {
   built = buildVehicle(cfg.veh, cfg.n); if (mesh) { scene.remove(mesh); mesh.geometry.dispose(); tex.dispose(); }
@@ -139,7 +143,7 @@ function reset() {
   const E = ENV[cfg.env], b = bake(cfg.env); scene.background = b.bg; scene.environment = b.env; scene.fog = E.ground ? (cfg.mode === 'pilotar' ? new THREE.Fog(0xcdb8a2, 140, 1300) : new THREE.Fog(0xcdb8a2, 60, 260)) : null; stars.visible = !E.ground; ground.visible = E.ground;
   sun.color.set(E.ground ? 0xffe2bd : 0xfff6ea); sun.intensity = E.ground ? 3.4 : 4.2; renderer.toneMappingExposure = E.ground ? .82 : 1; mat.envMapIntensity = E.ground ? .9 : 1.9; bloom.threshold = E.ground ? 1.15 : .95; bloom.strength = E.ground ? .28 : .38;
   const p = normQ(pose()), f = qrot(p, 0, 0, -1); E.flow = f; sim.fuel = cfg.fuel; sim.reset(p, E); smoke.clear(); fire.clear(); rec = []; recDt = .05; recT = 0; rew = null; slowT = 0; shots = []; shake = 0; laserHum(false);
-  for (const m of rocks) scene.remove(m); rocks = []; pylon.visible = E.ground && cfg.veh !== 'cohete' && cfg.mode !== 'pilotar';
+  for (const m of rocks) scene.remove(m); rocks = []; pylon.visible = E.ground && !isRocket() && cfg.mode !== 'pilotar';
   if (pylon.visible) { let x = 0, z = 0, y = 99, n = 0; sim.anchor.forEach((a, i) => { if (a) { x += sim.w[i * 3]; z += sim.w[i * 3 + 2]; y = Math.min(y, sim.w[i * 3 + 1]); n++; } }); x = sim.main.px; z = sim.main.pz; y = 99; for (let i = 0; i < sim.n; i++) if (Math.hypot(sim.w[i * 3] - x, sim.w[i * 3 + 2] - z) < .7) y = Math.min(y, sim.w[i * 3 + 1]); sim.anchor.fill(0); for (let i = 0; i < sim.n; i++) if (Math.hypot(sim.w[i * 3] - x, sim.w[i * 3 + 2] - z) < .8 && sim.w[i * 3 + 1] < y + .7) sim.anchor[i] = 1; pylon.scale.y = y + .05; pylon.position.set(x, (y + .05) / 2, z); }
   cfg.mode === 'pilotar' ? startPilot() : stopPilot();
   if (paused) pause(); snap(); ui();
@@ -160,7 +164,7 @@ function slowmo() { if (cfg.slow) slowT = Math.max(slowT, .9); }
 // ---------- Cámara ----------
 const orb = { a: .75, e: .22, r: 17, ta: .75, te: .22, tr: 17 };
 function fit() { const w = innerWidth, h = innerHeight; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false); composer.setPixelRatio(dpr); composer.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); smoke.u.H.value = fire.u.H.value = h * dpr / (2 * Math.tan(cam.fov * Math.PI / 360)); }
-function frameCam() { if (cfg.mode === 'pilotar') { orb.tr = orb.r = cfg.veh === 'cohete' ? 30 : 17; orb.ta = orb.a = .6; orb.te = orb.e = .18; chase.a = chase.e = 0; return; } const p = innerWidth / innerHeight, wide = cfg.veh === 'cohete' && ENV[cfg.env].ground; orb.tr = orb.r = wide ? Math.max(25, 15 / p) : Math.min(36, Math.max(15.5, 15.5 / Math.min(1.35, p) * 1.1)); orb.ta = orb.a = cfg.veh === 'caza' ? .95 : 1.2; orb.te = orb.e = ENV[cfg.env].ground ? .13 : .26; followT.set(0, ENV[cfg.env].ground ? (wide ? 5.4 : 3.6) : 0, 0); }
+function frameCam() { const k = rocketScale(); if (cfg.mode === 'pilotar') { orb.tr = orb.r = isRocket() ? SPEC[cfg.veh].dist : 17; orb.ta = orb.a = .6; orb.te = orb.e = .18; chase.a = chase.e = 0; return; } const p = innerWidth / innerHeight, wide = isRocket() && ENV[cfg.env].ground; orb.tr = orb.r = wide ? Math.max(25, 15 / p) * k : Math.min(36, Math.max(15.5, 15.5 / Math.min(1.35, p) * 1.1)) * (isRocket() ? Math.max(1, k) : 1); orb.ta = orb.a = cfg.veh === 'caza' ? .95 : 1.2; orb.te = orb.e = ENV[cfg.env].ground ? .13 : .26; followT.set(0, ENV[cfg.env].ground ? (wide ? 5.4 * k : 3.6) : 0, 0); }
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: phone ? 2 : 4 })), bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), .5, .5, 1);
 composer.addPass(new RenderPass(scene, cam)); composer.addPass(bloom); composer.addPass(new OutputPass());
 
@@ -187,7 +191,7 @@ let rocks = []; const rockGeo = (() => { const g = new THREE.IcosahedronGeometry
 function fire1(h) {
   const E = power(), t = cfg.tool; if (rew) return; if (!used) { used = true; $('hint').style.opacity = 0; }
   if (t === 'calor') { sim.entry = sim.entry ? 0 : E * 1.1; say(sim.entry ? 'Reentrada en marcha. Toca otra vez para pararla.' : 'Reentrada detenida.'); return; }
-  if (t === 'caida') { reset(); pylon.visible = false; const b = sim.main; b.held = false; b.py += 7; b.vy = -6 - E * 9; b.vz = cfg.veh === 'cohete' ? 1.5 : 6; b.wx = cfg.veh === 'cohete' ? .25 : .5; b.wz = .25; sim.sync(); return; }
+  if (t === 'caida') { reset(); pylon.visible = false; const b = sim.main; b.held = false; b.py += 7; b.vy = -6 - E * 9; b.vz = isRocket() ? 1.5 : 6; b.wx = isRocket() ? .25 : .5; b.wz = .25; sim.sync(); return; }
   if (!h) return;
   if (t === 'misil') { const s = cam.position.clone().add(new THREE.Vector3(1.6, -1.4, 0).applyQuaternion(cam.quaternion)), m = new THREE.Mesh(misGeo, misMat); m.position.copy(s); m.lookAt(...h.p); scene.add(m); const b = sim.bodies[sim.body[h.id]], l = qinv(b, h.p[0] - b.px, h.p[1] - b.py, h.p[2] - b.pz); shots.push({ m, s, h, t: 0, E, off: l, id: h.id, com: [b.cx, b.cy, b.cz] }); sound('shot'); }
   if (t === 'canon') { const o = cam.position, n = 60, L = Math.hypot(h.p[0] - o.x, h.p[1] - o.y, h.p[2] - o.z); for (let i = 0; i < n; i++) { const k = L * .35 + i / n * L * 1.3; fire.put(o.x + h.d[0] * k, o.y + h.d[1] * k, o.z + h.d[2] * k, rn(.2), rn(.2), rn(.2), .35 + Math.random() * .3, .09, 0, .6, .8, 1); } sparks(h.p, 60 * E, 8, h.d.map(v => -v * .5)); sparks(h.p, 90 * E, 9, h.d.map(v => v * 1.4)); sound('crash', .8); sim.pierce(h.p, h.d, .16 + .12 * E, 1.1 * E); const l = flashes[fi++ % 2]; l.position.set(...h.p); l.intensity = 90; shake = .35; slowmo(); }
@@ -222,7 +226,7 @@ function input() {
 }
 function startPilot() {
   stopPilot(); const g = ENV[cfg.env].ground, b = sim.main; pilot = new Pilot(sim, SPEC[cfg.veh]); sim.ctrl = dt => pilot.step(dt, input());
-  if (cfg.veh !== 'cohete' || !g) b.held = false;
+  if (!isRocket() || !g) b.held = false;
   if (cfg.veh === 'caza') { const f = qrot(b, 0, 0, 1), v = g ? 32 : 6; b.vx = f[0] * v; b.vy = f[1] * v; b.vz = f[2] * v; pilot.thr = g ? .7 : .3; }
   let sd = 99; const R = () => (sd = sd * 16807 % 2147483647) / 2147483647;
   for (let i = 0; i < (g ? 46 : 64); i++) { // rocas en el desierto, asteroides en órbita
@@ -231,8 +235,8 @@ function startPilot() {
     const o = sim.rock(p, [0, 0, 0], r, true), m = new THREE.Mesh(rockGeo, rockMat); m.scale.set(r, r * (g ? .7 + R() * .4 : 1), r * (.8 + R() * .4)); m.rotation.set(R() * 6, R() * 6, R() * 6); m.position.set(...p); m.castShadow = m.receiveShadow = true; m.userData = o; scene.add(m); rocks.push(m);
   }
   dust.visible = !g; $('hint').style.opacity = 1; used = true;
-  const tip = cfg.veh === 'cohete' ? (g ? 'Sube el empuje para despegar. ' : '') + 'Espacio o el botón separan las etapas.' : cfg.veh === 'caza' ? (g ? 'Por debajo de 90 km/h el caza entra en pérdida. ' : '') + 'Esquiva los ' + (g ? 'peñascos.' : 'asteroides.') : (g ? 'La nave flota sola; inclínala y acelera para moverte.' : 'En el vacío no hay rozamiento: para frenar, date la vuelta.');
-  say((matchMedia('(hover:hover)').matches ? 'W/S morro, A/D ' + (cfg.veh === 'cohete' ? 'giro' : 'alabeo') + ', Q/E ' + (cfg.veh === 'cohete' ? 'alabeo' : 'guiñada') + ', Mayús/Ctrl empuje. ' : 'Joystick para dirigir, barra de la derecha para el empuje. ') + tip);
+  const tip = isRocket() ? (g ? 'Sube el empuje para despegar. ' : '') + 'Espacio o el botón separan las etapas.' : cfg.veh === 'caza' ? (g ? 'Por debajo de 90 km/h el caza entra en pérdida. ' : '') + 'Esquiva los ' + (g ? 'peñascos.' : 'asteroides.') : (g ? 'La nave flota sola; inclínala y acelera para moverte.' : 'En el vacío no hay rozamiento: para frenar, date la vuelta.');
+  say((matchMedia('(hover:hover)').matches ? 'W/S morro, A/D ' + (isRocket() ? 'giro' : 'alabeo') + ', Q/E ' + (isRocket() ? 'alabeo' : 'guiñada') + ', Mayús/Ctrl empuje. ' : 'Joystick para dirigir, barra de la derecha para el empuje. ') + tip);
 }
 function stopPilot() { pilot = null; if (sim) sim.ctrl = null; dust.visible = false; engL.intensity = 0; keys.clear(); if (engS) { try { engS.n.stop(); } catch { } engS = null; } }
 function stage() { if (!pilot || paused) return; const p = pilot.separate(); if (!p) return; sparks(p, 50, 5); for (let i = 0; i < 16; i++) smoke.put(p[0], p[1], p[2], rn(2), rn(2), rn(2), 1.5, 1.2, 1, .8, .8, .8); sound('crash', .5); ui(); }
@@ -247,7 +251,7 @@ function flight(dt, real) {
     const o = qrot(b, z.p[0] - b.cx, z.p[1] - b.cy, z.p[2] - b.cz), d = qrot(b, 0, 0, -1), q = [b.px + o[0], b.py + o[1], b.pz + o[2]]; lx += q[0]; ly += q[1]; lz += q[2]; ln++;
     const n = Math.ceil((phone ? 1.5 : 3) * on * (z.s > .3 ? 1.5 : 1)), ev = 12 + 16 * on;
     for (let j = 0; j < n; j++) { const k = Math.random() * dt; fire.put(q[0] - b.vx * k, q[1] - b.vy * k, q[2] - b.vz * k, b.vx + d[0] * ev + rn(1.5), b.vy + d[1] * ev + rn(1.5), b.vz + d[2] * ev + rn(1.5), .12 + .16 * on, z.s * (1 + on), 1, 1, .55, .22); }
-    if (g && cfg.veh === 'cohete' && Math.random() < on * (phone ? .25 : .5)) { const c = .55 + Math.random() * .25; smoke.put(q[0], q[1], q[2], b.vx * .3 + d[0] * 8 + rn(2), b.vy * .3 + d[1] * 8 + rn(2), b.vz * .3 + d[2] * 8 + rn(2), 3 + Math.random() * 3, 1.2 + Math.random() * 1.5, 1, c, c * .97, c * .94); }
+    if (g && isRocket() && Math.random() < on * (phone ? .25 : .5)) { const c = .55 + Math.random() * .25; smoke.put(q[0], q[1], q[2], b.vx * .3 + d[0] * 8 + rn(2), b.vy * .3 + d[1] * 8 + rn(2), b.vz * .3 + d[2] * 8 + rn(2), 3 + Math.random() * 3, 1.2 + Math.random() * 1.5, 1, c, c * .97, c * .94); }
     if (g && q[1] < 9 && Math.random() < on * .4) { const a = Math.random() * 6.28, v = 6 + Math.random() * 6; smoke.put(q[0], .3, q[2], Math.cos(a) * v, Math.random(), Math.sin(a) * v, 1.5 + Math.random() * 2, 1 + Math.random(), 1, .62, .5, .38); }
   }
   if (ln) { engL.position.set(lx / ln, ly / ln, lz / ln); engL.intensity = 25 + 70 * on; } else engL.intensity *= .8;
@@ -290,7 +294,7 @@ function busy(f) { $('load').style.display = 'grid'; $('load').style.background 
 function ui() {
   const fly = cfg.mode === 'pilotar'; btn($('mode'), [['destruir', 'Destruir'], ['pilotar', 'Pilotar']], cfg.mode, k => { if (k === cfg.mode) return; audio(); cfg.mode = k; store.set(cfg); busy(() => { reset(); frameCam(); }); });
   $('tools').hidden = $('sl').hidden = $('bR').hidden = fly; $('fly').hidden = !fly;
-  const st = pilot?.spec.stages; $('bS').hidden = !st || pilot.stage >= st.length; if (st && pilot.stage < st.length) $('bS').textContent = st[pilot.stage];
+  const st = pilot?.spec.stages; $('bS').hidden = !st || pilot.stage >= st.length; if (st && pilot.stage < st.length) $('bS').textContent = st[pilot.stage].label;
   $('lS').textContent = SPEC[cfg.veh].stick === 'yaw' ? 'Dirección' : 'Morro y alabeo';
   btn($('veh'), Object.entries(VEH).map(([k, v]) => [k, v.name]), cfg.veh, k => { cfg.veh = k; store.set(cfg); busy(() => { build(); frameCam(); }); });
   btn($('tools'), tools().map(t => [t[0], `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${IC[t[0]]}"/></svg>${t[1]}`]), cfg.tool, pick);
